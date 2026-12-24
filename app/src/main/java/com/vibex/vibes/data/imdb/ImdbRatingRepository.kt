@@ -158,6 +158,8 @@ class ImdbRatingRepository(
         }
     }
 
+    fun cachedRating(key: String): Double? = ratingValues[key]
+
     fun observeRating(key: String): Flow<Double?> = flowFor(key)
 
     fun registerImdbId(key: String, imdbId: String?) {

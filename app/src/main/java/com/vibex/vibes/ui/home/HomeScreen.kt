@@ -1,5 +1,6 @@
 package com.vibex.vibes.ui.home
 
+import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -41,22 +43,21 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -64,6 +65,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -74,12 +76,15 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import coil.imageLoader
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.vibex.vibes.data.tmdb.TmdbClient
 import com.vibex.vibes.ui.components.ContinueWatchingCard
 import com.vibex.vibes.ui.components.GlassActionButton
+import com.vibex.vibes.ui.components.LocalIsScrolling
 import com.vibex.vibes.ui.components.PosterMediaCard
+import com.vibex.vibes.ui.components.bakeVignettedBackdrop
 import com.vibex.vibes.ui.components.rememberHorizontalBringIntoViewSpec
 import com.vibex.vibes.ui.components.rememberImdbTitleRating
 import com.vibex.vibes.ui.components.rememberVerticalBringIntoViewSpec
@@ -87,8 +92,18 @@ import com.vibex.vibes.ui.theme.LocalShowRatings
 import com.vibex.vibes.ui.theme.VibesColors
 import com.vibex.vibes.ui.theme.opticalButtonText
 import com.vibex.vibes.ui.util.FormatUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val GenreChipShape = RoundedCornerShape(50)
+
+private val HERO_H_COLORS = intArrayOf(0xFF000000.toInt(), 0xD6000000.toInt(), 0x28000000, 0x38000000)
+private val HERO_H_STOPS = floatArrayOf(0f, 0.40f, 0.80f, 1f)
+private val HERO_V_COLORS = intArrayOf(0x88000000.toInt(), 0x00000000, 0xC8000000.toInt(), 0xFF000000.toInt())
+private val HERO_V_STOPS = floatArrayOf(0f, 0.38f, 0.76f, 1f)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -110,7 +125,8 @@ fun HomeScreen(
     val rowRequester: (String) -> FocusRequester = { key ->
         rowFocusRequesters.getOrPut(key) { FocusRequester() }
     }
-    val listState = rememberLazyListState()
+    val prefetchStrategy = remember { LazyListPrefetchStrategy(nestedPrefetchItemCount = 6) }
+    val listState = rememberLazyListState(prefetchStrategy = prefetchStrategy)
     val scope = rememberCoroutineScope()
     var initialFocusDone by remember(mode) { mutableStateOf(false) }
 
@@ -165,11 +181,11 @@ fun HomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(VibesColors.Obsidian)
     ) {
         HeroBackdropLayer(
             heroStateFlow = vm.heroState,
-            imageUrl = { p, sz -> vm.imageUrl(p, sz) }
+            imageUrl = { p, sz -> vm.imageUrl(p, sz) },
+            isScrolling = { listState.isScrollInProgress }
         )
 
         if (catalog.isLoading && catalog.rows.isEmpty()) {
@@ -215,24 +231,28 @@ fun HomeScreen(
             object {
                 var pinToTop = true
                 var lastRowId = "hero"
-                var lastRowChangeMs = 0L
                 var allowVerticalScroll = true
             }
         }
         val markFocusedRow: (String) -> Unit = { rowId ->
-            val now = android.os.SystemClock.uptimeMillis()
             if (rowId != scrollState.lastRowId) {
                 scrollState.lastRowId = rowId
-                scrollState.lastRowChangeMs = now
                 scrollState.allowVerticalScroll = true
-            } else if (now - scrollState.lastRowChangeMs > 280L) {
-                scrollState.allowVerticalScroll = false
             }
         }
         val verticalSpec = rememberVerticalBringIntoViewSpec(
             centerFraction = 0.54f,
             shouldPinToTop = { scrollState.pinToTop },
             isAtTop = { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 },
+            topScrollRemainingPx = {
+                if (listState.firstVisibleItemIndex == 0) {
+                    listState.firstVisibleItemScrollOffset.toFloat()
+                } else {
+                    val avgSize = listState.layoutInfo.visibleItemsInfo
+                        .firstOrNull()?.size?.takeIf { it > 0 } ?: 320
+                    (listState.firstVisibleItemIndex * avgSize + listState.firstVisibleItemScrollOffset).toFloat()
+                }
+            },
             allowVerticalScroll = { scrollState.allowVerticalScroll }
         )
         val horizontalSpec = rememberHorizontalBringIntoViewSpec(48.dp)
@@ -240,7 +260,7 @@ fun HomeScreen(
             if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp) {
                 if (!runCatching { contentFocusRequester.requestFocus() }.isSuccess) {
                     scope.launch {
-                        listState.scrollToItem(0)
+                        listState.animateScrollToItem(0)
                         withFrameNanos { }
                         if (!runCatching { contentFocusRequester.requestFocus() }.isSuccess) {
                             runCatching { navFocusRequester.requestFocus() }
@@ -250,14 +270,30 @@ fun HomeScreen(
                 true
             } else false
         }
-        CompositionLocalProvider(LocalBringIntoViewSpec provides verticalSpec) {
+        CompositionLocalProvider(
+            LocalBringIntoViewSpec provides verticalSpec,
+            LocalIsScrolling provides { listState.isScrollInProgress }
+        ) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .onPreviewKeyEvent { e ->
+                    if (e.type == KeyEventType.KeyDown) {
+                        when (e.key) {
+                            Key.DirectionUp, Key.DirectionDown, Key.PageUp, Key.PageDown ->
+                                scrollState.allowVerticalScroll = true
+                            Key.DirectionLeft, Key.DirectionRight ->
+                                scrollState.allowVerticalScroll = false
+                            else -> Unit
+                        }
+                    }
+                    false
+                },
             contentPadding = PaddingValues(top = 96.dp, bottom = 64.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item(key = "hero") {
+            item(key = "hero", contentType = "hero") {
                 HeroInfoSection(
                     heroStateFlow = vm.heroState,
                     ctaFocusRequester = contentFocusRequester,
@@ -267,9 +303,6 @@ fun HomeScreen(
                         scrollState.pinToTop = true
                         vm.lastFocusedKey = null
                         markFocusedRow("hero")
-                        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
-                            scope.launch { listState.animateScrollToItem(0) }
-                        }
                     },
                     onOpenDetails = onOpenDetails
                 )
@@ -277,13 +310,17 @@ fun HomeScreen(
 
             if (mode == "movie" || mode == "tv") {
                 val genres = if (mode == "movie") TmdbClient.MOVIE_GENRES else TmdbClient.TV_GENRES
-                item(key = "genres") {
+                item(key = "genres", contentType = "genres") {
                     CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalSpec) {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 48.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        itemsIndexed(genres, key = { _, g -> g.first }) { idx, (gid, name) ->
+                        itemsIndexed(
+                            items = genres,
+                            key = { _, g -> g.first },
+                            contentType = { _, _ -> "genre_chip" }
+                        ) { idx, (gid, name) ->
                             val itemKey = "genre_$gid"
                             var chipMod = moveUpToHeroModifier
                             if (idx == 0) {
@@ -312,7 +349,7 @@ fun HomeScreen(
             }
 
             if (mode == "home" && continueItems.isNotEmpty()) {
-                item(key = "continue") {
+                item(key = "continue", contentType = "continue") {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = "Продолжить просмотр",
@@ -327,7 +364,11 @@ fun HomeScreen(
                             contentPadding = PaddingValues(horizontal = 48.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            itemsIndexed(continueItems, key = { _, it -> it.mediaKey }) { idx, entry ->
+                            itemsIndexed(
+                                items = continueItems,
+                                key = { _, it -> it.mediaKey },
+                                contentType = { _, _ -> "continue_card" }
+                            ) { idx, entry ->
                                 val sub = buildString {
                                     val epCode = FormatUtils.episodeCode(entry.lastSeason, entry.lastEpisode)
                                     if (epCode.isNotEmpty()) append(epCode)
@@ -384,7 +425,11 @@ fun HomeScreen(
                 }
             }
 
-            itemsIndexed(catalog.rows, key = { _, row -> row.id }) { rowIdx, row ->
+            itemsIndexed(
+                items = catalog.rows,
+                key = { _, row -> row.id },
+                contentType = { _, _ -> "carousel" }
+            ) { rowIdx, row ->
                 val isFirstCarousel = rowIdx == 0 && mode == "home" && continueItems.isEmpty()
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
@@ -400,7 +445,11 @@ fun HomeScreen(
                         contentPadding = PaddingValues(horizontal = 48.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        itemsIndexed(row.items, key = { _, item -> "${row.id}_${item.mediaKey}" }) { itemIdx, item ->
+                        itemsIndexed(
+                            items = row.items,
+                            key = { _, item -> "${row.id}_${item.mediaKey}" },
+                            contentType = { _, _ -> "poster_card" }
+                        ) { itemIdx, item ->
                             val imdbRating = rememberImdbTitleRating(item.resolvedMediaType, item.id)
                             val cardKey = "${row.id}_${item.mediaKey}"
                             var cardMod: Modifier = if (isFirstCarousel) moveUpToHeroModifier else Modifier
@@ -441,7 +490,8 @@ fun HomeScreen(
 @Composable
 private fun HeroBackdropLayer(
     heroStateFlow: StateFlow<HeroState>,
-    imageUrl: (String?, String) -> String?
+    imageUrl: (String?, String) -> String?,
+    isScrolling: () -> Boolean = { false }
 ) {
     val heroState by heroStateFlow.collectAsState()
     val targetUrl = imageUrl(heroState.item?.backdropPath, "w1280")?.takeIf { it.isNotBlank() }
@@ -462,16 +512,34 @@ private fun HeroBackdropLayer(
 
     LaunchedEffect(targetUrl) {
         if (targetUrl == null || targetUrl == displayedUrl) return@LaunchedEffect
+        if (isScrolling()) {
+            snapshotFlow(isScrolling).first { !it }
+        }
         val req = ImageRequest.Builder(ctx)
             .data(targetUrl)
             .size(1280, 720)
-            .bitmapConfig(android.graphics.Bitmap.Config.RGB_565)
-            .allowHardware(true)
+            .bitmapConfig(Bitmap.Config.ARGB_8888)
+            .memoryCachePolicy(CachePolicy.DISABLED)
+            .allowHardware(false)
             .build()
         val result = ctx.imageLoader.execute(req)
         if (result is SuccessResult) {
-            val nextBitmap = (result.drawable as? BitmapDrawable)?.bitmap?.asImageBitmap()
+            val srcBitmap = (result.drawable as? BitmapDrawable)?.bitmap
                 ?: return@LaunchedEffect
+            val nextBitmap = withContext(Dispatchers.Default) {
+                bakeVignettedBackdrop(
+                    src = srcBitmap,
+                    outW = 1280,
+                    outH = 518,
+                    hColors = HERO_H_COLORS,
+                    hStops = HERO_H_STOPS,
+                    vColors = HERO_V_COLORS,
+                    vStops = HERO_V_STOPS
+                )
+            }
+            if (isScrolling()) {
+                snapshotFlow(isScrolling).first { !it }
+            }
             if (currentBitmap != null && (fadeAlpha.value >= 0.5f || previousBitmap == null)) {
                 previousBitmap = currentBitmap
             }
@@ -493,14 +561,12 @@ private fun HeroBackdropLayer(
     ) {
         val prev = previousBitmap
         val curr = currentBitmap
-        if (prev == null && curr == null) {
-            Box(modifier = Modifier.fillMaxSize().background(VibesColors.Obsidian))
-        }
         if (prev != null) {
             Image(
                 bitmap = prev,
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.FillBounds,
+                filterQuality = FilterQuality.Low,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -508,36 +574,12 @@ private fun HeroBackdropLayer(
             Image(
                 bitmap = curr,
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = fadeAlpha.value }
+                contentScale = ContentScale.FillBounds,
+                filterQuality = FilterQuality.Low,
+                alpha = fadeAlpha.value,
+                modifier = Modifier.fillMaxSize()
             )
         }
-
-        // Single GPU-cached vignette pass instead of stacked full-screen Box layers
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawWithCache {
-                    val hBrush = Brush.horizontalGradient(
-                        0f to VibesColors.Obsidian,
-                        0.40f to Color(0xD6000000),
-                        0.80f to Color(0x28000000),
-                        1f to Color(0x38000000)
-                    )
-                    val vBrush = Brush.verticalGradient(
-                        0f to Color(0x88000000),
-                        0.38f to Color.Transparent,
-                        0.76f to Color(0xC8000000),
-                        1f to VibesColors.Obsidian
-                    )
-                    onDrawBehind {
-                        drawRect(hBrush)
-                        drawRect(vBrush)
-                    }
-                }
-        )
     }
 }
 
@@ -691,8 +733,7 @@ private fun GenreChip(
                 scaleX = scaleState.value
                 scaleY = scaleState.value
             }
-            .clip(RoundedCornerShape(50))
-            .background(bg)
+            .background(bg, GenreChipShape)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused()

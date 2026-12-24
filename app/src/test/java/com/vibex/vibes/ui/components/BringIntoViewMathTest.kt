@@ -94,4 +94,46 @@ class BringIntoViewMathTest {
         )
         assertEquals(0f, delta, 0f)
     }
+
+    @Test
+    fun pinToTopUsesExactRemainingTopScrollForSmoothDeceleration() {
+        val delta = calculateCenteredScrollDistance(
+            offset = 700f,
+            size = 240f,
+            containerSize = 1080f,
+            centerFraction = 0.54f,
+            pinToTop = true,
+            isAtTop = false,
+            topScrollRemainingPx = 180f
+        )
+        assertEquals(-180f, delta, 0f)
+    }
+
+    @Test
+    fun pinToTopClampsLargeRemainingTopScrollToContainerSize() {
+        val delta = calculateCenteredScrollDistance(
+            offset = 700f,
+            size = 240f,
+            containerSize = 1080f,
+            centerFraction = 0.54f,
+            pinToTop = true,
+            isAtTop = false,
+            topScrollRemainingPx = 2500f
+        )
+        assertEquals(-1080f, delta, 0f)
+    }
+
+    @Test
+    fun pinToTopReturnsZeroWhenSubpixelRemaining() {
+        val delta = calculateCenteredScrollDistance(
+            offset = 700f,
+            size = 240f,
+            containerSize = 1080f,
+            centerFraction = 0.54f,
+            pinToTop = true,
+            isAtTop = false,
+            topScrollRemainingPx = 0.5f
+        )
+        assertEquals(0f, delta, 0f)
+    }
 }
