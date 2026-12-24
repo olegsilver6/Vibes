@@ -1,10 +1,14 @@
 package com.vibex.vibes.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -18,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
@@ -30,12 +35,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -54,7 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.vibex.vibes.R
-import com.vibex.vibes.torrserver.TorrServerState
+import com.vibex.vibes.data.update.UpdateReleaseInfo
 import com.vibex.vibes.ui.theme.VibesColors
 import com.vibex.vibes.ui.theme.opticalButtonText
 import kotlinx.coroutines.flow.StateFlow
@@ -69,6 +73,8 @@ enum class TopTab(val label: String) {
     SETTINGS("Настройки")
 }
 
+private val NavPillShape = RoundedCornerShape(50)
+
 private val CENTER_TABS = listOf(
     TopTab.HOME,
     TopTab.MOVIES,
@@ -79,14 +85,17 @@ private val CENTER_TABS = listOf(
 
 @Composable
 fun TopNavBar(
-    selectedTab: TopTab,
-    torrServerStateFlow: StateFlow<TorrServerState>,
+    selectedTab: TopTab?,
     navFocusRequester: FocusRequester,
     contentFocusRequester: FocusRequester,
     onMoveDown: () -> Boolean = { false },
     onSelectTab: (TopTab) -> Unit,
+    updateBannerFlow: StateFlow<UpdateReleaseInfo?>? = null,
+    onUpdateBannerFocusChanged: (Boolean) -> Unit = {},
+    onClickUpdateBanner: (UpdateReleaseInfo) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val focusTab = selectedTab ?: TopTab.HOME
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -100,28 +109,33 @@ fun TopNavBar(
             }
             .padding(horizontal = 48.dp, vertical = 10.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        Box(
+            modifier = Modifier.fillMaxWidth()
         ) {
             // Full-res Vibes logo wordmark with subtle warm radial glow for 3D depth on pure black
             Box(
-                modifier = Modifier.drawBehind {
-                    drawCircle(
-                        brush = Brush.radialGradient(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .drawWithCache {
+                        val glowCenter = Offset(size.width * 0.5f, size.height * 0.5f)
+                        val glowRadius = size.width * 0.62f
+                        val glowBrush = Brush.radialGradient(
                             colors = listOf(
                                 Color(0x30F5C563),
                                 Color(0x12B45309),
                                 Color.Transparent
                             ),
-                            center = center,
-                            radius = size.width * 0.62f
-                        ),
-                        radius = size.width * 0.62f,
-                        center = center
-                    )
-                },
+                            center = glowCenter,
+                            radius = glowRadius
+                        )
+                        onDrawBehind {
+                            drawCircle(
+                                brush = glowBrush,
+                                radius = glowRadius,
+                                center = glowCenter
+                            )
+                        }
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 val logoBitmap = ImageBitmap.imageResource(id = R.drawable.brand_logo)
@@ -129,13 +143,14 @@ fun TopNavBar(
                     bitmap = logoBitmap,
                     contentDescription = "Vibes",
                     contentScale = ContentScale.Fit,
-                    filterQuality = FilterQuality.High,
+                    filterQuality = FilterQuality.Low,
                     modifier = Modifier.height(58.dp)
                 )
             }
 
             // Symmetric navigation: [History icon]   [Home · Movies · Series · Favorites · Search]   [Settings icon]
             Row(
+                modifier = Modifier.align(Alignment.Center),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -143,7 +158,7 @@ fun TopNavBar(
                     icon = Icons.Rounded.History,
                     contentDescription = TopTab.HISTORY.label,
                     selected = selectedTab == TopTab.HISTORY,
-                    navFocusRequester = if (selectedTab == TopTab.HISTORY) navFocusRequester else null,
+                    navFocusRequester = if (focusTab == TopTab.HISTORY) navFocusRequester else null,
                     contentFocusRequester = contentFocusRequester,
                     onMoveDown = onMoveDown,
                     onClick = { onSelectTab(TopTab.HISTORY) }
@@ -151,8 +166,7 @@ fun TopNavBar(
 
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0x12FFFFFF))
+                        .background(Color(0x12FFFFFF), NavPillShape)
                         .padding(horizontal = 4.dp, vertical = 3.dp),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -161,7 +175,7 @@ fun TopNavBar(
                         NavPillItem(
                             tab = tab,
                             selected = tab == selectedTab,
-                            navFocusRequester = if (tab == selectedTab) navFocusRequester else null,
+                            navFocusRequester = if (tab == focusTab) navFocusRequester else null,
                             contentFocusRequester = contentFocusRequester,
                             onMoveDown = onMoveDown,
                             onClick = { onSelectTab(tab) }
@@ -173,35 +187,106 @@ fun TopNavBar(
                     icon = Icons.Rounded.Settings,
                     contentDescription = TopTab.SETTINGS.label,
                     selected = selectedTab == TopTab.SETTINGS,
-                    navFocusRequester = if (selectedTab == TopTab.SETTINGS) navFocusRequester else null,
+                    navFocusRequester = if (focusTab == TopTab.SETTINGS) navFocusRequester else null,
                     contentFocusRequester = contentFocusRequester,
                     onMoveDown = onMoveDown,
                     onClick = { onSelectTab(TopTab.SETTINGS) }
                 )
             }
 
-            // Whisper-subtle 5dp status dot isolated from TopNavBar/NavHost recompositions
-            TorrServerStatusDot(stateFlow = torrServerStateFlow)
+            if (updateBannerFlow != null) {
+                UpdateAvailablePill(
+                    releaseFlow = updateBannerFlow,
+                    contentFocusRequester = contentFocusRequester,
+                    onMoveDown = onMoveDown,
+                    onFocusChanged = onUpdateBannerFocusChanged,
+                    onClick = onClickUpdateBanner,
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun TorrServerStatusDot(stateFlow: StateFlow<TorrServerState>) {
-    val torrServerState by stateFlow.collectAsState()
-    val dotColor = when (torrServerState) {
-        is TorrServerState.Running -> VibesColors.Emerald.copy(alpha = 0.85f)
-        is TorrServerState.Starting -> Color(0x99FFFFFF)
-        is TorrServerState.Error -> VibesColors.Danger.copy(alpha = 0.9f)
-        is TorrServerState.Stopped -> Color(0x38FFFFFF)
+private fun UpdateAvailablePill(
+    releaseFlow: StateFlow<UpdateReleaseInfo?>,
+    contentFocusRequester: FocusRequester,
+    onMoveDown: () -> Boolean,
+    onFocusChanged: (Boolean) -> Unit,
+    onClick: (UpdateReleaseInfo) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val release by releaseFlow.collectAsState()
+    AnimatedVisibility(
+        visible = release != null,
+        enter = fadeIn(tween(durationMillis = 220)),
+        exit = fadeOut(tween(durationMillis = 280)),
+        modifier = modifier
+    ) {
+        val current = release ?: return@AnimatedVisibility
+        var focused by remember { mutableStateOf(false) }
+        val scaleState = animateFloatAsState(
+            targetValue = if (focused) 1.04f else 1f,
+            animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
+            label = "updateBannerScale"
+        )
+        val bgColor = if (focused) VibesColors.FocusBorder else Color(0x26141414)
+        val contentColor = if (focused) VibesColors.Obsidian else VibesColors.TextPrimary
+        val borderColor = if (focused) VibesColors.FocusBorder else VibesColors.Emerald.copy(alpha = 0.55f)
+
+        Row(
+            modifier = Modifier
+                .zIndex(if (focused) 2f else 0f)
+                .graphicsLayer {
+                    scaleX = scaleState.value
+                    scaleY = scaleState.value
+                }
+                .background(bgColor, NavPillShape)
+                .border(1.dp, borderColor, NavPillShape)
+                .onFocusChanged {
+                    focused = it.isFocused
+                    onFocusChanged(it.isFocused)
+                }
+                .onKeyEvent { e ->
+                    when {
+                        e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown -> {
+                            if (onMoveDown()) true else runCatching { contentFocusRequester.requestFocus() }.isSuccess
+                        }
+                        e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter) -> {
+                            onClick(current)
+                            true
+                        }
+                        else -> false
+                    }
+                }
+                .focusable()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { onClick(current) }
+                )
+                .padding(horizontal = 13.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Download,
+                contentDescription = null,
+                tint = if (focused) VibesColors.Obsidian else VibesColors.Emerald,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = "v${current.version} · Обновить",
+                color = contentColor,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                softWrap = false,
+                maxLines = 1,
+                modifier = Modifier.opticalButtonText()
+            )
+        }
     }
-    Box(
-        modifier = Modifier
-            .padding(horizontal = 14.dp)
-            .size(5.dp)
-            .clip(CircleShape)
-            .background(dotColor)
-    )
 }
 
 @Composable
@@ -241,8 +326,7 @@ private fun NavIconCircleItem(
                 scaleX = scaleState.value
                 scaleY = scaleState.value
             }
-            .clip(CircleShape)
-            .background(bgColor)
+            .background(bgColor, CircleShape)
             .onFocusChanged { focused = it.isFocused }
             .onKeyEvent { e ->
                 when {
@@ -308,8 +392,7 @@ private fun NavPillItem(
                 scaleX = scaleState.value
                 scaleY = scaleState.value
             }
-            .clip(RoundedCornerShape(50))
-            .background(bgColor)
+            .background(bgColor, NavPillShape)
             .onFocusChanged { focused = it.isFocused }
             .onKeyEvent { e ->
                 when {

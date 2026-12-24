@@ -10,8 +10,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
@@ -68,7 +70,12 @@ fun VibesNavHost() {
 
     val navFocusRequester = remember { FocusRequester() }
     val contentFocusRequester = remember { FocusRequester() }
-    val onMoveDownFromNav = remember { mutableStateOf<(() -> Boolean)?>(null) }
+    val moveDownCallbacks = remember { mutableMapOf<String, () -> Boolean>() }
+    val registerMoveDown: (String, (() -> Boolean)?) -> Unit = { entryId, cb ->
+        if (cb != null) moveDownCallbacks[entryId] = cb
+        else moveDownCallbacks.remove(entryId)
+    }
+    var pendingSettingsSection by remember { mutableIntStateOf(0) }
 
     val selectedTab = when (route) {
         Routes.HISTORY -> TopTab.HISTORY
@@ -92,10 +99,26 @@ fun VibesNavHost() {
             TopTab.SETTINGS -> Routes.SETTINGS
         }
         if (route != target) {
-            navController.navigate(target) {
-                popUpTo(Routes.HOME) { saveState = true }
-                launchSingleTop = true
-                restoreState = true
+            if (target == Routes.HOME) {
+                val popped = navController.popBackStack(
+                    route = Routes.HOME,
+                    inclusive = false,
+                    saveState = selectedTab != null
+                )
+                if (!popped) {
+                    navController.navigate(Routes.HOME) {
+                        popUpTo(navController.graph.id) { inclusive = false }
+                        launchSingleTop = true
+                    }
+                }
+            } else {
+                navController.navigate(target) {
+                    popUpTo(Routes.HOME) {
+                        saveState = selectedTab != null && selectedTab != TopTab.HOME
+                    }
+                    launchSingleTop = true
+                    restoreState = true
+                }
             }
         }
     }
@@ -129,12 +152,12 @@ fun VibesNavHost() {
             popEnterTransition = { EnterTransition.None },
             popExitTransition = { ExitTransition.None }
         ) {
-            composable(Routes.HOME) {
+            composable(Routes.HOME) { entry ->
                 HomeScreen(
                     mode = "home",
                     navFocusRequester = navFocusRequester,
                     contentFocusRequester = contentFocusRequester,
-                    onRegisterMoveDown = { cb -> onMoveDownFromNav.value = cb },
+                    onRegisterMoveDown = { cb -> registerMoveDown(entry.id, cb) },
                     onOpenDetails = { type, id -> navController.navigate(Routes.details(type, id)) },
                     onQuickContinue = { type, id, season, episode ->
                         navController.navigate(Routes.details(type, id, autoplay = true, season = season, episode = episode))
@@ -144,12 +167,12 @@ fun VibesNavHost() {
                     }
                 )
             }
-            composable(Routes.MOVIES) {
+            composable(Routes.MOVIES) { entry ->
                 HomeScreen(
                     mode = "movie",
                     navFocusRequester = navFocusRequester,
                     contentFocusRequester = contentFocusRequester,
-                    onRegisterMoveDown = { cb -> onMoveDownFromNav.value = cb },
+                    onRegisterMoveDown = { cb -> registerMoveDown(entry.id, cb) },
                     onOpenDetails = { type, id -> navController.navigate(Routes.details(type, id)) },
                     onQuickContinue = { type, id, season, episode ->
                         navController.navigate(Routes.details(type, id, autoplay = true, season = season, episode = episode))
@@ -159,12 +182,12 @@ fun VibesNavHost() {
                     }
                 )
             }
-            composable(Routes.SERIES) {
+            composable(Routes.SERIES) { entry ->
                 HomeScreen(
                     mode = "tv",
                     navFocusRequester = navFocusRequester,
                     contentFocusRequester = contentFocusRequester,
-                    onRegisterMoveDown = { cb -> onMoveDownFromNav.value = cb },
+                    onRegisterMoveDown = { cb -> registerMoveDown(entry.id, cb) },
                     onOpenDetails = { type, id -> navController.navigate(Routes.details(type, id)) },
                     onQuickContinue = { type, id, season, episode ->
                         navController.navigate(Routes.details(type, id, autoplay = true, season = season, episode = episode))
@@ -174,35 +197,38 @@ fun VibesNavHost() {
                     }
                 )
             }
-            composable(Routes.SEARCH) {
+            composable(Routes.SEARCH) { entry ->
                 SearchScreen(
                     navFocusRequester = navFocusRequester,
                     contentFocusRequester = contentFocusRequester,
+                    onRegisterMoveDown = { cb -> registerMoveDown(entry.id, cb) },
                     onOpenDetails = { type, id -> navController.navigate(Routes.details(type, id)) }
                 )
             }
-            composable(Routes.HISTORY) {
+            composable(Routes.HISTORY) { entry ->
                 LibraryScreen(
                     mode = LibraryMode.HISTORY,
                     navFocusRequester = navFocusRequester,
                     contentFocusRequester = contentFocusRequester,
-                    onRegisterMoveDown = { cb -> onMoveDownFromNav.value = cb },
+                    onRegisterMoveDown = { cb -> registerMoveDown(entry.id, cb) },
                     onOpenDetails = { type, id -> navController.navigate(Routes.details(type, id)) }
                 )
             }
-            composable(Routes.LIBRARY) {
+            composable(Routes.LIBRARY) { entry ->
                 LibraryScreen(
                     mode = LibraryMode.FAVORITES,
                     navFocusRequester = navFocusRequester,
                     contentFocusRequester = contentFocusRequester,
-                    onRegisterMoveDown = { cb -> onMoveDownFromNav.value = cb },
+                    onRegisterMoveDown = { cb -> registerMoveDown(entry.id, cb) },
                     onOpenDetails = { type, id -> navController.navigate(Routes.details(type, id)) }
                 )
             }
             composable(Routes.SETTINGS) {
                 SettingsScreen(
                     navFocusRequester = navFocusRequester,
-                    contentFocusRequester = contentFocusRequester
+                    contentFocusRequester = contentFocusRequester,
+                    initialSection = pendingSettingsSection,
+                    onConsumeInitialSection = { pendingSettingsSection = 0 }
                 )
             }
             composable(
@@ -230,6 +256,8 @@ fun VibesNavHost() {
                     initialSeason = season,
                     initialEpisode = episode,
                     initialOpenPicker = openPicker,
+                    navFocusRequester = navFocusRequester,
+                    onRegisterMoveDown = { cb -> registerMoveDown(entry.id, cb) },
                     onBack = { navController.popBackStack() },
                     onOpenDetails = { t, i ->
                         val detailsDepth = navController.currentBackStack.value.count { it.destination.route == Routes.DETAILS }
@@ -259,14 +287,20 @@ fun VibesNavHost() {
             }
         }
 
-        if (selectedTab != null) {
+        if (route != null && route != Routes.PLAYER) {
             TopNavBar(
                 selectedTab = selectedTab,
-                torrServerStateFlow = app.torrServerManager.state,
                 navFocusRequester = navFocusRequester,
                 contentFocusRequester = contentFocusRequester,
-                onMoveDown = { onMoveDownFromNav.value?.invoke() == true },
-                onSelectTab = navigateToTab
+                onMoveDown = { backStack?.id?.let { moveDownCallbacks[it]?.invoke() } == true },
+                onSelectTab = navigateToTab,
+                updateBannerFlow = app.appUpdateManager.bannerRelease,
+                onUpdateBannerFocusChanged = { app.appUpdateManager.setBannerFocused(it) },
+                onClickUpdateBanner = { release ->
+                    pendingSettingsSection = 3
+                    navigateToTab(TopTab.SETTINGS)
+                    app.appUpdateManager.downloadAndInstall(release)
+                }
             )
         }
     }

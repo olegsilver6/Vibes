@@ -1,18 +1,24 @@
 package com.vibex.vibes.ui.details
 
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,21 +28,25 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -46,10 +56,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,29 +69,49 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.request.SuccessResult
 import com.vibex.vibes.VibesApp
 import com.vibex.vibes.data.imdb.ImdbRatingRepository
 import com.vibex.vibes.data.tmdb.TmdbCastMember
@@ -88,18 +119,33 @@ import com.vibex.vibes.data.tmdb.TmdbEpisode
 import com.vibex.vibes.domain.autoplay.LaunchState
 import com.vibex.vibes.domain.autoplay.PlaybackCompletion
 import com.vibex.vibes.domain.autoplay.PlaybackSession
+import com.vibex.vibes.ui.components.CardScaleSpec
+import com.vibex.vibes.ui.components.CardShape
 import com.vibex.vibes.ui.components.GlassActionButton
 import com.vibex.vibes.ui.components.ImdbRatingBadge
 import com.vibex.vibes.ui.components.LaunchOverlay
+import com.vibex.vibes.ui.components.LocalIsScrolling
+import com.vibex.vibes.ui.components.PillShape
+import com.vibex.vibes.ui.components.PlaceholderPainter
 import com.vibex.vibes.ui.components.PosterMediaCard
+import com.vibex.vibes.ui.components.bakeVignettedBackdrop
 import com.vibex.vibes.ui.components.rememberHorizontalBringIntoViewSpec
 import com.vibex.vibes.ui.components.rememberImdbTitleRating
 import com.vibex.vibes.ui.components.rememberVerticalBringIntoViewSpec
 import com.vibex.vibes.ui.theme.LocalShowRatings
 import com.vibex.vibes.ui.theme.VibesColors
+import com.vibex.vibes.ui.theme.VibesFontFamily
 import com.vibex.vibes.ui.theme.opticalButtonText
 import com.vibex.vibes.ui.util.FormatUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val DETAILS_H_COLORS = intArrayOf(0xF5000000.toInt(), 0xCC000000.toInt(), 0x47000000, 0x66000000)
+private val DETAILS_H_STOPS = floatArrayOf(0f, 0.46f, 0.90f, 1f)
+private val DETAILS_V_COLORS = intArrayOf(0x66000000, 0x28000000, 0xE0000000.toInt(), 0xFF000000.toInt())
+private val DETAILS_V_STOPS = floatArrayOf(0f, 0.36f, 0.72f, 1f)
+private val SeasonTabScaleSpec = tween<Float>(durationMillis = 100, easing = FastOutSlowInEasing)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -110,6 +156,8 @@ fun DetailsScreen(
     initialSeason: Int,
     initialEpisode: Int,
     initialOpenPicker: Boolean = false,
+    navFocusRequester: FocusRequester,
+    onRegisterMoveDown: ((() -> Boolean)?) -> Unit = {},
     onBack: () -> Unit,
     onOpenDetails: (String, Int) -> Unit,
     onLaunchPlayer: (PlaybackSession) -> Unit,
@@ -117,16 +165,46 @@ fun DetailsScreen(
 ) {
     val state by vm.uiState.collectAsState()
     val primaryBtnFocus = remember { FocusRequester() }
-    val listState = rememberLazyListState()
+    val listState = rememberLazyListState(prefetchStrategy = remember { LazyListPrefetchStrategy(nestedPrefetchItemCount = 6) })
     val scope = rememberCoroutineScope()
     var focusedOnce by remember(tmdbId) { mutableStateOf(false) }
+    var showFullOverview by remember(tmdbId) { mutableStateOf(false) }
+    var overviewTruncated by remember(tmdbId) { mutableStateOf(false) }
+    var overviewFocused by remember(tmdbId) { mutableStateOf(false) }
+    val overviewFocus = remember(tmdbId) { FocusRequester() }
+    val scrollState = remember(tmdbId) {
+        object {
+            var pinToTop = true
+            var lastRowId = "header"
+            var allowVerticalScroll = true
+        }
+    }
+
+    DisposableEffect(tmdbId) {
+        onRegisterMoveDown {
+            scrollState.pinToTop = true
+            scrollState.allowVerticalScroll = true
+            val isScrolled = listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+            if (isScrolled || !runCatching { primaryBtnFocus.requestFocus() }.isSuccess) {
+                scope.launch {
+                    listState.animateScrollToItem(0)
+                    repeat(8) {
+                        withFrameNanos { }
+                        if (runCatching { primaryBtnFocus.requestFocus() }.isSuccess) return@launch
+                    }
+                }
+            }
+            true
+        }
+        onDispose { onRegisterMoveDown(null) }
+    }
 
     LaunchedEffect(mediaType, tmdbId) {
         vm.load(mediaType, tmdbId, autoLaunch, initialSeason, initialEpisode, initialOpenPicker)
     }
 
     LaunchedEffect(state.details?.id) {
-        if (state.details != null && !focusedOnce && !state.showPicker && state.launchState is LaunchState.Idle) {
+        if (state.details != null && !focusedOnce && !state.showPicker && !showFullOverview && state.launchState is LaunchState.Idle) {
             focusedOnce = true
             runCatching { primaryBtnFocus.requestFocus() }
         }
@@ -145,7 +223,16 @@ fun DetailsScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(VibesColors.Obsidian)
+            .onPreviewKeyEvent { e ->
+                if (!state.showPicker && !showFullOverview && state.launchState is LaunchState.Idle &&
+                    e.type == KeyEventType.KeyDown &&
+                    e.nativeKeyEvent.repeatCount == 0 &&
+                    e.key == Key.Escape
+                ) {
+                    onBack()
+                    true
+                } else false
+            }
     ) {
         val d = state.details
         if (state.isLoading || d == null) {
@@ -165,52 +252,25 @@ fun DetailsScreen(
             return@Box
         }
 
-        // Full-bleed backdrop + single GPU-cached vignette pass
-        val context = LocalContext.current
-        val backdropUrl = vm.imageUrl(d.backdropPath, "w1280")
-        val backdropRequest = remember(backdropUrl) {
-            backdropUrl?.takeIf { it.isNotBlank() }?.let { url ->
-                ImageRequest.Builder(context)
-                    .data(url)
-                    .size(1280, 720)
-                    .bitmapConfig(android.graphics.Bitmap.Config.RGB_565)
-                    .allowHardware(true)
-                    .crossfade(false)
-                    .build()
-            }
-        }
-        if (backdropRequest != null) {
-            AsyncImage(
-                model = backdropRequest,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.86f)
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawWithCache {
-                    val hBrush = Brush.horizontalGradient(
-                        0f to Color(0xF5000000),
-                        0.46f to Color(0xCC000000),
-                        0.90f to Color(0x47000000),
-                        1f to Color(0x66000000)
-                    )
-                    val vBrush = Brush.verticalGradient(
-                        0f to Color(0x66000000),
-                        0.36f to Color(0x28000000),
-                        0.72f to Color(0xE0000000),
-                        1f to VibesColors.Obsidian
-                    )
-                    onDrawBehind {
-                        drawRect(hBrush)
-                        drawRect(vBrush)
+        val showRatings = LocalShowRatings.current
+        val titleImdb = rememberImdbTitleRating(d.mediaType, d.id)
+        val metaLine = remember(d, showRatings, titleImdb) {
+            buildList {
+                if (showRatings) {
+                    if (titleImdb != null && titleImdb > 0.0) {
+                        add("IMDb ${FormatUtils.formatRating(titleImdb)}")
+                    } else if (d.voteAverage > 0.0) {
+                        add(FormatUtils.formatRating(d.voteAverage))
                     }
                 }
-        )
+                if (d.year.isNotBlank()) add(d.year)
+                val rt = FormatUtils.formatRuntimeMinutes(d.avgRuntimeMinutes)
+                if (rt.isNotEmpty()) add(if (d.isTv) "$rt / серия" else rt)
+                if (d.genres.isNotEmpty()) add(d.genres.take(3).joinToString(", ") { it.name })
+            }.joinToString("  ·  ")
+        }
+
+        DetailsBackdropLayer(backdropUrl = vm.imageUrl(d.backdropPath, "w1280"))
 
         val seasons = remember(d) {
             if (d.isTv) d.seasons.filter { it.seasonNumber > 0 && it.episodeCount > 0 }.sortedBy { it.seasonNumber }
@@ -238,19 +298,11 @@ fun DetailsScreen(
         val castRowState = rememberLazyListState()
         val relatedRowState = rememberLazyListState()
 
-        val scrollState = remember {
-            object {
-                var pinToTop = true
-                var lastRowId = "header"
-                var lastRowChangeMs = 0L
-                var allowVerticalScroll = true
-            }
-        }
         val focusSection: (FocusRequester, Int, LazyListState?) -> Unit = { target, itemIndex, rowState ->
             scrollState.allowVerticalScroll = true
             if (!runCatching { target.requestFocus() }.isSuccess && itemIndex >= 0) {
                 scope.launch {
-                    listState.scrollToItem(itemIndex)
+                    listState.animateScrollToItem(itemIndex)
                     rowState?.scrollToItem(0)
                     repeat(10) {
                         withFrameNanos { }
@@ -260,30 +312,51 @@ fun DetailsScreen(
             }
         }
         val markFocusedRow: (String) -> Unit = { rowId ->
-            val now = android.os.SystemClock.uptimeMillis()
             if (rowId != scrollState.lastRowId) {
                 scrollState.lastRowId = rowId
-                scrollState.lastRowChangeMs = now
                 scrollState.allowVerticalScroll = true
-            } else if (now - scrollState.lastRowChangeMs > 280L) {
-                scrollState.allowVerticalScroll = false
             }
         }
         val verticalSpec = rememberVerticalBringIntoViewSpec(
             centerFraction = 0.54f,
             shouldPinToTop = { scrollState.pinToTop },
             isAtTop = { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 },
+            topScrollRemainingPx = {
+                if (listState.firstVisibleItemIndex == 0) {
+                    listState.firstVisibleItemScrollOffset.toFloat()
+                } else {
+                    val avgSize = listState.layoutInfo.visibleItemsInfo
+                        .firstOrNull()?.size?.takeIf { it > 0 } ?: 320
+                    (listState.firstVisibleItemIndex * avgSize + listState.firstVisibleItemScrollOffset).toFloat()
+                }
+            },
             allowVerticalScroll = { scrollState.allowVerticalScroll }
         )
         val horizontalSpec = rememberHorizontalBringIntoViewSpec(48.dp)
-        CompositionLocalProvider(LocalBringIntoViewSpec provides verticalSpec) {
+        CompositionLocalProvider(
+            LocalBringIntoViewSpec provides verticalSpec,
+            LocalIsScrolling provides { listState.isScrollInProgress }
+        ) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 30.dp, bottom = 68.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .onPreviewKeyEvent { e ->
+                    if (e.type == KeyEventType.KeyDown) {
+                        when (e.key) {
+                            Key.DirectionUp, Key.DirectionDown, Key.PageUp, Key.PageDown ->
+                                scrollState.allowVerticalScroll = true
+                            Key.DirectionLeft, Key.DirectionRight ->
+                                scrollState.allowVerticalScroll = false
+                            else -> Unit
+                        }
+                    }
+                    false
+                },
+            contentPadding = PaddingValues(top = 96.dp, bottom = 68.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            item(key = "header") {
+            item(key = "header", contentType = "header") {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier
@@ -291,30 +364,6 @@ fun DetailsScreen(
                             .padding(start = 48.dp, end = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        GlassActionButton(
-                            text = "Назад",
-                            onClick = onBack,
-                            modifier = Modifier.onFocusChanged {
-                                if (it.isFocused) {
-                                    scrollState.pinToTop = true
-                                    markFocusedRow("header")
-                                    if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
-                                        scope.launch { listState.animateScrollToItem(0) }
-                                    }
-                                }
-                            },
-                            leadingContent = { tint ->
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = null,
-                                    tint = tint,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        )
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
                         val logoUrl = vm.imageUrl(d.bestLogoPath, "w500")
                         Box(
                             modifier = Modifier
@@ -347,22 +396,6 @@ fun DetailsScreen(
                         }
 
                         // Quiet monochrome metadata line — real IMDb rating when available
-                        val showRatings = LocalShowRatings.current
-                        val titleImdb = rememberImdbTitleRating(d.mediaType, d.id)
-                        val metaLine = buildList {
-                            if (showRatings) {
-                                if (titleImdb != null && titleImdb > 0.0) {
-                                    add("IMDb ${FormatUtils.formatRating(titleImdb)}")
-                                } else if (d.voteAverage > 0.0) {
-                                    add(FormatUtils.formatRating(d.voteAverage))
-                                }
-                            }
-                            if (d.year.isNotBlank()) add(d.year)
-                            val rt = FormatUtils.formatRuntimeMinutes(d.avgRuntimeMinutes)
-                            if (rt.isNotEmpty()) add(if (d.isTv) "$rt / серия" else rt)
-                            if (d.genres.isNotEmpty()) add(d.genres.take(3).joinToString(", ") { it.name })
-                        }.joinToString("  ·  ")
-
                         Text(
                             text = metaLine,
                             color = VibesColors.TextSecondary,
@@ -372,14 +405,190 @@ fun DetailsScreen(
                         )
 
                         if (!d.overview.isNullOrBlank()) {
-                            Text(
-                                text = d.overview,
-                                color = Color(0xCCFFFFFF),
-                                fontSize = 13.sp,
-                                lineHeight = 19.sp,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            var overviewCenterDown by remember(d.id) { mutableStateOf(false) }
+                            val textMeasurer = rememberTextMeasurer()
+                            val density = LocalDensity.current
+                            val overviewStyle = remember {
+                                TextStyle(
+                                    fontFamily = VibesFontFamily,
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp,
+                                    fontWeight = FontWeight.Normal
+                                )
+                            }
+                            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                val maxWidthPx = constraints.maxWidth
+                                val truncatedPrefix = remember(d.overview, maxWidthPx, density) {
+                                    if (maxWidthPx <= 0) return@remember null
+                                    val full = textMeasurer.measure(
+                                        text = d.overview,
+                                        style = overviewStyle,
+                                        maxLines = 4,
+                                        constraints = Constraints(maxWidth = maxWidthPx)
+                                    )
+                                    if (!full.hasVisualOverflow) return@remember null
+
+                                    val ellipsisPx = textMeasurer.measure("…  ", overviewStyle).size.width
+                                    val pillPx = with(density) { 40.sp.toPx() }
+                                    val safeRight = (maxWidthPx - ellipsisPx - pillPx - 6f).coerceAtLeast(0f)
+                                    val lastLineIdx = (full.lineCount - 1).coerceAtLeast(0)
+                                    val lastLineMidY = (full.getLineTop(lastLineIdx) + full.getLineBottom(lastLineIdx)) * 0.5f
+                                    var cut = full.getOffsetForPosition(Offset(safeRight, lastLineMidY))
+                                        .coerceIn(0, d.overview.length)
+
+                                    val lastSpace = d.overview.lastIndexOfAny(charArrayOf(' ', '\n', '\t'), startIndex = (cut - 1).coerceAtLeast(0))
+                                    if (lastSpace > 0 && cut - lastSpace <= 14) {
+                                        cut = lastSpace
+                                    }
+
+                                    var trimmed = d.overview.substring(0, cut)
+                                        .trimEnd(' ', '\n', '\t', ',', '.', ';', ':', '—', '–', '-')
+                                    var attempts = 0
+                                    while (attempts < 20 && trimmed.length > 1) {
+                                        val check = textMeasurer.measure(
+                                            text = "$trimmed…  ",
+                                            style = overviewStyle,
+                                            maxLines = 4,
+                                            constraints = Constraints(maxWidth = maxWidthPx)
+                                        )
+                                        val fits = check.lineCount <= 4 &&
+                                            !check.hasVisualOverflow &&
+                                            (check.lineCount < 4 || check.getLineRight(3) <= maxWidthPx - pillPx - 4f)
+                                        if (fits) break
+                                        val nextSpace = trimmed.lastIndexOfAny(charArrayOf(' ', '\n', '\t'))
+                                        trimmed = if (nextSpace > 0 && trimmed.length - nextSpace <= 16) {
+                                            trimmed.substring(0, nextSpace)
+                                        } else {
+                                            trimmed.dropLast(1)
+                                        }.trimEnd(' ', '\n', '\t', ',', '.', ';', ':', '—', '–', '-')
+                                        attempts++
+                                    }
+                                    trimmed
+                                }
+                                val hasOverflow = truncatedPrefix != null
+                                SideEffect {
+                                    overviewTruncated = hasOverflow
+                                }
+
+                                val annotatedOverview = remember(d.overview, truncatedPrefix) {
+                                    if (truncatedPrefix != null) {
+                                        buildAnnotatedString {
+                                            append(truncatedPrefix)
+                                            append("…  ")
+                                            appendInlineContent("more_pill", "[Ещё]")
+                                        }
+                                    } else {
+                                        AnnotatedString(d.overview)
+                                    }
+                                }
+                                val inlineContent = remember(overviewFocused) {
+                                    mapOf(
+                                        "more_pill" to InlineTextContent(
+                                            placeholder = Placeholder(
+                                                width = 36.sp,
+                                                height = 16.sp,
+                                                placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter
+                                            )
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(
+                                                        if (overviewFocused) VibesColors.FocusBorder else Color(0x2EFFFFFF),
+                                                        PillShape
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "Ещё",
+                                                    color = if (overviewFocused) VibesColors.Obsidian else Color(0xE6FFFFFF),
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    softWrap = false,
+                                                    maxLines = 1,
+                                                    modifier = Modifier.opticalButtonText()
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .drawBehind {
+                                            if (hasOverflow && overviewFocused) {
+                                                val padX = 10.dp.toPx()
+                                                val padY = 6.dp.toPx()
+                                                val radius = CornerRadius(10.dp.toPx())
+                                                val topLeft = Offset(-padX, -padY)
+                                                val rectSize = Size(size.width + padX * 2f, size.height + padY * 2f)
+                                                drawRoundRect(
+                                                    color = Color(0x1CFFFFFF),
+                                                    topLeft = topLeft,
+                                                    size = rectSize,
+                                                    cornerRadius = radius
+                                                )
+                                                drawRoundRect(
+                                                    color = Color(0xCCFFFFFF),
+                                                    topLeft = topLeft,
+                                                    size = rectSize,
+                                                    cornerRadius = radius,
+                                                    style = Stroke(width = 1.dp.toPx())
+                                                )
+                                            }
+                                        }
+                                        .then(
+                                            if (hasOverflow) {
+                                                Modifier
+                                                    .focusRequester(overviewFocus)
+                                                    .focusProperties {
+                                                        up = navFocusRequester
+                                                        down = primaryBtnFocus
+                                                    }
+                                                    .onFocusChanged {
+                                                        overviewFocused = it.isFocused
+                                                        if (it.isFocused) {
+                                                            scrollState.pinToTop = true
+                                                            markFocusedRow("header")
+                                                        } else {
+                                                            overviewCenterDown = false
+                                                        }
+                                                    }
+                                                    .onKeyEvent { e ->
+                                                        val isCenter = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+                                                        if (!isCenter) return@onKeyEvent false
+                                                        when (e.type) {
+                                                            KeyEventType.KeyDown -> {
+                                                                if (e.nativeKeyEvent.repeatCount == 0) overviewCenterDown = true
+                                                                true
+                                                            }
+                                                            KeyEventType.KeyUp -> {
+                                                                val fire = overviewCenterDown
+                                                                overviewCenterDown = false
+                                                                if (fire) showFullOverview = true
+                                                                true
+                                                            }
+                                                            else -> false
+                                                        }
+                                                    }
+                                                    .focusable()
+                                                    .clickable(
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication = null
+                                                    ) { showFullOverview = true }
+                                            } else Modifier
+                                        )
+                                ) {
+                                    Text(
+                                        text = annotatedOverview,
+                                        inlineContent = if (hasOverflow) inlineContent else emptyMap(),
+                                        color = if (hasOverflow && overviewFocused) VibesColors.TextPrimary else Color(0xCCFFFFFF),
+                                        style = overviewStyle,
+                                        maxLines = 4
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -424,14 +633,12 @@ fun DetailsScreen(
                             onLongClick = { vm.openPicker() },
                             modifier = Modifier
                                 .focusRequester(primaryBtnFocus)
+                                .focusProperties { up = if (overviewTruncated) overviewFocus else navFocusRequester }
                                 .then(moveDownFromActionsModifier)
                                 .onFocusChanged {
                                     if (it.isFocused) {
                                         scrollState.pinToTop = true
                                         markFocusedRow("header")
-                                        if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
-                                            scope.launch { listState.animateScrollToItem(0) }
-                                        }
                                     }
                                 },
                             leadingContent = { tint ->
@@ -442,6 +649,7 @@ fun DetailsScreen(
                             text = if (state.isFavorite) "В избранном" else "В избранное",
                             onClick = { vm.toggleFavorite() },
                             modifier = Modifier
+                                .focusProperties { up = if (overviewTruncated) overviewFocus else navFocusRequester }
                                 .then(moveDownFromActionsModifier)
                                 .onFocusChanged {
                                     if (it.isFocused) {
@@ -463,7 +671,7 @@ fun DetailsScreen(
             }
 
             if (hasSeasons) {
-                item(key = "seasons") {
+                item(key = "seasons", contentType = "seasons") {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalSpec) {
                         LazyRow(
@@ -471,7 +679,11 @@ fun DetailsScreen(
                             contentPadding = PaddingValues(horizontal = 48.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            itemsIndexed(seasons, key = { _, it -> it.seasonNumber }) { sIdx, s ->
+                            itemsIndexed(
+                                items = seasons,
+                                key = { _, it -> it.seasonNumber },
+                                contentType = { _, _ -> "season_chip" }
+                            ) { sIdx, s ->
                                 SeasonTab(
                                     label = "Сезон ${s.seasonNumber}",
                                     selected = state.selectedSeason == s.seasonNumber,
@@ -501,11 +713,20 @@ fun DetailsScreen(
                                 contentPadding = PaddingValues(horizontal = 48.dp, vertical = 14.dp),
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                itemsIndexed(state.episodes, key = { _, it -> it.id }) { epIdx, ep ->
+                                itemsIndexed(
+                                    items = state.episodes,
+                                    key = { _, it -> it.id },
+                                    contentType = { _, _ -> "episode_card" }
+                                ) { epIdx, ep ->
                                     val prog = state.episodeProgress[ep.seasonNumber to ep.episodeNumber]?.progressPercent ?: 0
-                                    val app = context.applicationContext as VibesApp
-                                    val epKey = ImdbRatingRepository.episodeKey(d.id, ep.seasonNumber, ep.episodeNumber)
-                                    val epImdb by app.imdbRatingRepository.observeRating(epKey).collectAsState(initial = null)
+                                    val app = LocalContext.current.applicationContext as VibesApp
+                                    val epKey = remember(d.id, ep.seasonNumber, ep.episodeNumber) {
+                                        ImdbRatingRepository.episodeKey(d.id, ep.seasonNumber, ep.episodeNumber)
+                                    }
+                                    val cachedEpImdb = remember(epKey) { app.imdbRatingRepository.cachedRating(epKey) }
+                                    val epImdb = cachedEpImdb ?: remember(epKey) {
+                                        app.imdbRatingRepository.observeRating(epKey)
+                                    }.collectAsState(initial = null).value
                                     var epMod = Modifier.onKeyEvent { e ->
                                         if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown) {
                                             when {
@@ -541,7 +762,7 @@ fun DetailsScreen(
             }
 
             if (cast.isNotEmpty()) {
-                item(key = "cast") {
+                item(key = "cast", contentType = "cast") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
                             text = "В ролях",
@@ -556,7 +777,11 @@ fun DetailsScreen(
                             contentPadding = PaddingValues(horizontal = 48.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            itemsIndexed(cast, key = { _, it -> it.id }) { idx, actor ->
+                            itemsIndexed(
+                                items = cast,
+                                key = { _, it -> it.id },
+                                contentType = { _, _ -> "cast_card" }
+                            ) { idx, actor ->
                                 var actorMod = Modifier.onKeyEvent { e ->
                                     if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
                                     when (e.key) {
@@ -597,7 +822,7 @@ fun DetailsScreen(
             }
 
             if (related.isNotEmpty()) {
-                item(key = "related") {
+                item(key = "related", contentType = "related") {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = "Похожее",
@@ -612,7 +837,11 @@ fun DetailsScreen(
                             contentPadding = PaddingValues(horizontal = 48.dp, vertical = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            itemsIndexed(related, key = { _, it -> it.id }) { idx, rel ->
+                            itemsIndexed(
+                                items = related,
+                                key = { _, it -> it.id },
+                                contentType = { _, _ -> "poster_card" }
+                            ) { idx, rel ->
                                 val relType = rel.mediaType ?: d.mediaType
                                 val relImdb = rememberImdbTitleRating(relType, rel.id)
                                 var relMod = Modifier.onKeyEvent { e ->
@@ -672,6 +901,183 @@ fun DetailsScreen(
             movieTitle = d.displayTitle,
             onCancel = { vm.cancelLaunch() }
         )
+
+        if (showFullOverview && !d.overview.isNullOrBlank()) {
+            OverviewDialog(
+                title = d.displayTitle,
+                metaLine = metaLine,
+                overview = d.overview,
+                onDismiss = {
+                    showFullOverview = false
+                    scope.launch {
+                        withFrameNanos { }
+                        runCatching { overviewFocus.requestFocus() }
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun OverviewDialog(
+    title: String,
+    metaLine: String,
+    overview: String,
+    onDismiss: () -> Unit
+) {
+    val closeFocus = remember { FocusRequester() }
+    val textScroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        runCatching { closeFocus.requestFocus() }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0x99000000))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+                .onPreviewKeyEvent { e ->
+                    if (e.type == KeyEventType.KeyDown) {
+                        when (e.key) {
+                            Key.Back, Key.Escape -> {
+                                onDismiss()
+                                true
+                            }
+                            Key.DirectionDown -> {
+                                if (textScroll.canScrollForward) {
+                                    scope.launch { textScroll.animateScrollBy(120f) }
+                                    true
+                                } else false
+                            }
+                            Key.DirectionUp -> {
+                                if (textScroll.canScrollBackward) {
+                                    scope.launch { textScroll.animateScrollBy(-120f) }
+                                    true
+                                } else false
+                            }
+                            else -> false
+                        }
+                    } else false
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 680.dp)
+                    .heightIn(max = 520.dp)
+                    .padding(horizontal = 32.dp)
+                    .background(Color(0xA6121212), RoundedCornerShape(18.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+                    .padding(28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = title,
+                    color = VibesColors.TextPrimary,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (metaLine.isNotBlank()) {
+                    Text(
+                        text = metaLine,
+                        color = VibesColors.TextSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    text = overview,
+                    color = Color(0xE6FFFFFF),
+                    fontSize = 14.5.sp,
+                    lineHeight = 23.sp,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(textScroll)
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    GlassActionButton(
+                        text = "Закрыть",
+                        primary = true,
+                        onClick = onDismiss,
+                        modifier = Modifier.focusRequester(closeFocus)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailsBackdropLayer(backdropUrl: String?) {
+    val ctx = LocalContext.current
+    var bakedBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose { bakedBitmap = null }
+    }
+
+    LaunchedEffect(backdropUrl) {
+        if (backdropUrl.isNullOrBlank()) {
+            bakedBitmap = null
+            return@LaunchedEffect
+        }
+        val req = ImageRequest.Builder(ctx)
+            .data(backdropUrl)
+            .size(1280, 720)
+            .bitmapConfig(Bitmap.Config.ARGB_8888)
+            .memoryCachePolicy(CachePolicy.DISABLED)
+            .allowHardware(false)
+            .build()
+        val result = ctx.imageLoader.execute(req)
+        if (result is SuccessResult) {
+            val srcBitmap = (result.drawable as? BitmapDrawable)?.bitmap ?: return@LaunchedEffect
+            bakedBitmap = withContext(Dispatchers.Default) {
+                bakeVignettedBackdrop(
+                    src = srcBitmap,
+                    outW = 1280,
+                    outH = 619,
+                    hColors = DETAILS_H_COLORS,
+                    hStops = DETAILS_H_STOPS,
+                    vColors = DETAILS_V_COLORS,
+                    vStops = DETAILS_V_STOPS
+                )
+            }
+        }
+    }
+
+    val bmp = bakedBitmap
+    if (bmp != null) {
+        Image(
+            bitmap = bmp,
+            contentDescription = null,
+            contentScale = ContentScale.FillBounds,
+            filterQuality = FilterQuality.Low,
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.86f)
+        )
     }
 }
 
@@ -684,11 +1090,13 @@ private fun SeasonTab(
     modifier: Modifier = Modifier
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scaleState = animateFloatAsState(
-        targetValue = if (focused) 1.03f else 1f,
-        animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
-        label = "seasonScale"
-    )
+    var scaleAnim by remember { mutableStateOf<Animatable<Float, AnimationVector1D>?>(null) }
+    val activeScale = scaleAnim
+    if (activeScale != null) {
+        LaunchedEffect(focused) {
+            activeScale.animateTo(if (focused) 1.03f else 1f, animationSpec = SeasonTabScaleSpec)
+        }
+    }
     val bg = when {
         focused -> VibesColors.FocusBorder
         selected -> Color(0x28FFFFFF)
@@ -703,14 +1111,17 @@ private fun SeasonTab(
     Box(
         modifier = modifier
             .graphicsLayer {
-                scaleX = scaleState.value
-                scaleY = scaleState.value
+                val s = scaleAnim?.value ?: 1f
+                scaleX = s
+                scaleY = s
             }
-            .clip(RoundedCornerShape(50))
-            .background(bg)
+            .background(bg, PillShape)
             .onFocusChanged {
                 focused = it.isFocused
-                if (it.isFocused) onFocused()
+                if (it.isFocused) {
+                    if (scaleAnim == null) scaleAnim = Animatable(1f)
+                    onFocused()
+                }
             }
             .onKeyEvent { e ->
                 if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
@@ -750,18 +1161,19 @@ private fun EpisodeCard(
 ) {
     val context = LocalContext.current
     var focused by remember { mutableStateOf(false) }
-    val scaleState = animateFloatAsState(
-        targetValue = if (focused) 1.035f else 1f,
-        animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
-        label = "epScale"
-    )
-    val shape = RoundedCornerShape(10.dp)
+    var scaleAnim by remember { mutableStateOf<Animatable<Float, AnimationVector1D>?>(null) }
+    val activeScale = scaleAnim
+    if (activeScale != null) {
+        LaunchedEffect(focused) {
+            activeScale.animateTo(if (focused) 1.035f else 1f, animationSpec = CardScaleSpec)
+        }
+    }
     val imageRequest = remember(stillUrl) {
         stillUrl?.takeIf { it.isNotBlank() }?.let { url ->
             ImageRequest.Builder(context)
                 .data(url)
                 .size(500, 281)
-                .bitmapConfig(android.graphics.Bitmap.Config.RGB_565)
+                .bitmapConfig(Bitmap.Config.RGB_565)
                 .allowHardware(true)
                 .crossfade(false)
                 .build()
@@ -773,12 +1185,16 @@ private fun EpisodeCard(
             .width(228.dp)
             .zIndex(if (focused) 1f else 0f)
             .graphicsLayer {
-                scaleX = scaleState.value
-                scaleY = scaleState.value
+                val s = scaleAnim?.value ?: 1f
+                scaleX = s
+                scaleY = s
             }
             .onFocusChanged {
                 focused = it.isFocused
-                if (it.isFocused) onFocused()
+                if (it.isFocused) {
+                    if (scaleAnim == null) scaleAnim = Animatable(1f)
+                    onFocused()
+                }
             }
             .onKeyEvent { e ->
                 if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
@@ -798,16 +1214,21 @@ private fun EpisodeCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(shape)
-                .background(VibesColors.ElevatedSurface)
+                .clip(CardShape)
                 .then(
-                    if (focused) Modifier.border(1.25.dp, Color(0xE6FFFFFF), shape) else Modifier
+                    if (imageRequest == null) Modifier.background(VibesColors.ElevatedSurface)
+                    else Modifier
+                )
+                .then(
+                    if (focused) Modifier.border(1.25.dp, Color(0xE6FFFFFF), CardShape) else Modifier
                 )
         ) {
             if (imageRequest != null) {
                 AsyncImage(
                     model = imageRequest,
                     contentDescription = episode.name,
+                    placeholder = PlaceholderPainter,
+                    error = PlaceholderPainter,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -875,19 +1296,21 @@ private fun CastMemberCard(
 ) {
     val context = LocalContext.current
     var focused by remember { mutableStateOf(false) }
-    val scaleState = animateFloatAsState(
-        targetValue = if (focused) 1.07f else 1f,
-        animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
-        label = "castScale"
-    )
+    var scaleAnim by remember { mutableStateOf<Animatable<Float, AnimationVector1D>?>(null) }
+    val activeScale = scaleAnim
+    if (activeScale != null) {
+        LaunchedEffect(focused) {
+            activeScale.animateTo(if (focused) 1.07f else 1f, animationSpec = CardScaleSpec)
+        }
+    }
     val photoReq = remember(photoUrl) {
         photoUrl?.takeIf { it.isNotBlank() }?.let { url ->
             ImageRequest.Builder(context)
                 .data(url)
                 .size(185, 278)
-                .bitmapConfig(android.graphics.Bitmap.Config.RGB_565)
+                .bitmapConfig(Bitmap.Config.RGB_565)
                 .allowHardware(true)
-                .crossfade(150)
+                .crossfade(false)
                 .build()
         }
     }
@@ -897,12 +1320,16 @@ private fun CastMemberCard(
             .height(126.dp)
             .zIndex(if (focused) 1f else 0f)
             .graphicsLayer {
-                scaleX = scaleState.value
-                scaleY = scaleState.value
+                val s = scaleAnim?.value ?: 1f
+                scaleX = s
+                scaleY = s
             }
             .onFocusChanged {
                 focused = it.isFocused
-                if (it.isFocused) onFocused()
+                if (it.isFocused) {
+                    if (scaleAnim == null) scaleAnim = Animatable(1f)
+                    onFocused()
+                }
             }
             .focusable(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -912,7 +1339,10 @@ private fun CastMemberCard(
             modifier = Modifier
                 .size(64.dp)
                 .clip(CircleShape)
-                .background(VibesColors.ElevatedSurface)
+                .then(
+                    if (photoReq == null) Modifier.background(VibesColors.ElevatedSurface)
+                    else Modifier
+                )
                 .then(
                     if (focused) Modifier.border(1.5.dp, Color(0xE6FFFFFF), CircleShape) else Modifier
                 )
@@ -921,6 +1351,8 @@ private fun CastMemberCard(
                 AsyncImage(
                     model = photoReq,
                     contentDescription = actor.name,
+                    placeholder = PlaceholderPainter,
+                    error = PlaceholderPainter,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
