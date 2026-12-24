@@ -1,0 +1,619 @@
+package com.vibex.vibes.ui.settings
+
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
+import com.vibex.vibes.data.settings.AppSettings
+import com.vibex.vibes.data.settings.CatalogFilterMode
+import com.vibex.vibes.data.settings.SubtitleColor
+import com.vibex.vibes.data.settings.SubtitleSize
+import com.vibex.vibes.torrserver.TorrServerState
+import com.vibex.vibes.ui.components.GlassActionButton
+import com.vibex.vibes.ui.theme.VibesColors
+import com.vibex.vibes.ui.theme.opticalButtonText
+import com.vibex.vibes.ui.theme.VibesFontFamily
+
+@Composable
+fun SettingsScreen(
+    navFocusRequester: FocusRequester,
+    contentFocusRequester: FocusRequester,
+    vm: SettingsViewModel = viewModel()
+) {
+    val settings by vm.settings.collectAsState()
+    val tsState by vm.torrServerState.collectAsState()
+    var section by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(Unit) {
+        runCatching { contentFocusRequester.requestFocus() }
+    }
+
+    // Open, airy two-column layout on obsidian canvas — NO outer boxed card!
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(VibesColors.Obsidian)
+            .padding(top = 96.dp, start = 52.dp, end = 52.dp, bottom = 36.dp),
+        horizontalArrangement = Arrangement.spacedBy(36.dp)
+    ) {
+        // Left borderless sidebar
+        Column(
+            modifier = Modifier
+                .width(210.dp)
+                .fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = "Настройки",
+                color = VibesColors.TextPrimary,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(bottom = 14.dp, start = 14.dp)
+            )
+            CategoryItem(
+                label = "Воспроизведение",
+                selected = section == 0,
+                onClick = { section = 0 },
+                modifier = Modifier
+                    .focusRequester(contentFocusRequester)
+                    .focusProperties { up = navFocusRequester }
+            )
+            CategoryItem(
+                label = "TorrServer",
+                selected = section == 1,
+                onClick = { section = 1 }
+            )
+            CategoryItem(
+                label = "Каталог и сеть",
+                selected = section == 2,
+                onClick = { section = 2 }
+            )
+        }
+
+        // Single razor-thin vertical hairline divider
+        Box(
+            modifier = Modifier
+                .width(0.5.dp)
+                .fillMaxHeight()
+                .background(VibesColors.GlassBorder)
+        )
+
+        // Open airy right pane — NO enclosing box or border
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState())
+                .padding(end = 12.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            when (section) {
+                0 -> PlaybackSection(settings, vm)
+                1 -> TorrServerSection(settings, tsState, vm)
+                2 -> NetworkSection(settings, vm)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackSection(settings: AppSettings, vm: SettingsViewModel) {
+    SettingBlock("Максимальное качество") {
+        SegmentedControlRow(
+            options = listOf(2160 to "4K UHD", 1080 to "1080p", 720 to "720p"),
+            selectedValue = settings.maxQuality,
+            onSelect = { vm.setMaxQuality(it) }
+        )
+    }
+
+    SectionDivider()
+
+    SettingBlock("HDR / Dolby Vision") {
+        SegmentedControlRow(
+            options = listOf(true to "Включено", false to "Выключено"),
+            selectedValue = settings.hdrEnabled,
+            onSelect = { vm.setHdrEnabled(it) }
+        )
+    }
+
+    SectionDivider()
+
+    SettingBlock("Размер субтитров") {
+        SegmentedControlRow(
+            options = SubtitleSize.entries.map { it to it.label },
+            selectedValue = settings.subtitleSize,
+            onSelect = { vm.setSubtitleSize(it) }
+        )
+    }
+
+    SectionDivider()
+
+    SettingBlock("Цвет субтитров") {
+        SegmentedControlRow(
+            options = SubtitleColor.entries.map { it to it.label },
+            selectedValue = settings.subtitleColor,
+            onSelect = { vm.setSubtitleColor(it) }
+        )
+    }
+
+    // Minimal airy preview surface
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(72.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0x0AFFFFFF)),
+        contentAlignment = Alignment.Center
+    ) {
+        val previewSp = when (settings.subtitleSize) {
+            SubtitleSize.SMALL -> 14.sp
+            SubtitleSize.NORMAL -> 17.sp
+            SubtitleSize.LARGE -> 20.sp
+            SubtitleSize.XLARGE -> 24.sp
+        }
+        Text(
+            text = "Пример субтитров",
+            color = Color(settings.subtitleColor.argb),
+            fontSize = previewSp,
+            fontWeight = FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun TorrServerSection(
+    settings: AppSettings,
+    state: TorrServerState,
+    vm: SettingsViewModel
+) {
+    val (dotColor, statusLabel) = when (state) {
+        is TorrServerState.Running -> VibesColors.Emerald to "Работает (${state.version})  ·  127.0.0.1:${AppSettings.TORRSERVER_PORT}"
+        is TorrServerState.Starting -> Color(0x99FFFFFF) to "Запускается…"
+        is TorrServerState.Error -> VibesColors.Danger to "Ошибка: ${state.message}"
+        is TorrServerState.Stopped -> Color(0x4DFFFFFF) to "Остановлен"
+    }
+
+    SettingBlock("Статус встроенного TorrServer") {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            Text(text = statusLabel, color = Color(0xD9FFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Normal)
+        }
+    }
+
+    SectionDivider()
+
+    SettingBlock("Кэш в ОЗУ", "Для TCL 65RM7L (3 ГБ ОЗУ) оптимально 96–128 МБ") {
+        SegmentedControlRow(
+            options = listOf(64, 96, 128, 192).map { it to "$it МБ" },
+            selectedValue = settings.torrServerCacheMb,
+            onSelect = { vm.setCacheMb(it) }
+        )
+    }
+
+    SectionDivider()
+
+    SettingBlock("Лимит подключений к пирам") {
+        SegmentedControlRow(
+            options = listOf(25, 40, 60).map { it to "$it" },
+            selectedValue = settings.torrServerConnectionsLimit,
+            onSelect = { vm.setConnectionsLimit(it) }
+        )
+    }
+
+    SectionDivider()
+
+    GlassActionButton(
+        text = "Перезапустить TorrServer",
+        onClick = { vm.restartTorrServer() }
+    )
+}
+
+@Composable
+private fun NetworkSection(settings: AppSettings, vm: SettingsViewModel) {
+    var jacRedInput by remember { mutableStateOf(settings.jacRedUrl) }
+    var proxyInput by remember { mutableStateOf(settings.tmdbProxyUrl) }
+
+    LaunchedEffect(settings.jacRedUrl) { jacRedInput = settings.jacRedUrl }
+    LaunchedEffect(settings.tmdbProxyUrl) { proxyInput = settings.tmdbProxyUrl }
+
+    SettingBlock(
+        title = "Фильтр каталога",
+        subtitle = "Скрывает невышедшие релизы, ток-шоу и малоизвестное; азиатские — только громкие хиты"
+    ) {
+        SegmentedControlRow(
+            options = CatalogFilterMode.entries.map { it to it.label },
+            selectedValue = settings.catalogFilterMode,
+            onSelect = { vm.setCatalogFilterMode(it) }
+        )
+    }
+
+    SectionDivider()
+
+    SettingBlock(
+        title = "Отображение рейтингов",
+        subtitle = "Показывать или скрывать рейтинг IMDb на карточках, сериях и в описании"
+    ) {
+        SegmentedControlRow(
+            options = listOf(true to "Показывать", false to "Скрыть"),
+            selectedValue = settings.showRatings,
+            onSelect = { vm.setShowRatings(it) }
+        )
+    }
+
+    SectionDivider()
+
+    SettingBlock("Адрес JacRed API", "По умолчанию: ${AppSettings.DEFAULT_JACRED_URL}") {
+        SettingsTextField(
+            value = jacRedInput,
+            onValueChange = { jacRedInput = it },
+            placeholder = AppSettings.DEFAULT_JACRED_URL
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassActionButton(text = "Сохранить", primary = true, onClick = { vm.setJacRedUrl(jacRedInput) })
+            GlassActionButton(text = "Сбросить", onClick = { vm.setJacRedUrl(AppSettings.DEFAULT_JACRED_URL) })
+        }
+    }
+
+    SectionDivider()
+
+    SettingBlock("TMDB прокси", "Встроенный DoH обходит DNS-блокировки автоматически. Оставьте пустым.") {
+        SettingsTextField(
+            value = proxyInput,
+            onValueChange = { proxyInput = it },
+            placeholder = "Пусто = напрямую (через DoH)"
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassActionButton(text = "Сохранить", onClick = { vm.setTmdbProxyUrl(proxyInput) })
+            GlassActionButton(text = "Очистить", onClick = { vm.setTmdbProxyUrl("") })
+        }
+    }
+}
+
+@Composable
+private fun SectionDivider() {
+    HorizontalDivider(
+        thickness = 0.5.dp,
+        color = Color(0x12FFFFFF)
+    )
+}
+
+@Composable
+private fun SettingBlock(
+    title: String,
+    subtitle: String? = null,
+    content: @Composable () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(text = title, color = VibesColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        if (!subtitle.isNullOrBlank()) {
+            Text(text = subtitle, color = Color(0x66FFFFFF), fontSize = 11.sp)
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        content()
+    }
+}
+
+@Composable
+private fun <T> SegmentedControlRow(
+    options: List<Pair<T, String>>,
+    selectedValue: T,
+    onSelect: (T) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(VibesColors.SegmentedTrack)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        options.forEach { (value, label) ->
+            SegmentedOptionItem(
+                label = label,
+                selected = value == selectedValue,
+                onClick = { onSelect(value) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SegmentedOptionItem(label: String, selected: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.025f else 1f,
+        animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+        label = "segOptScale"
+    )
+    // ZERO borders on segmented options — frosted white selection, pure ivory focus
+    val bg = when {
+        focused -> VibesColors.FocusBorder
+        selected -> Color(0x24FFFFFF)
+        else -> Color.Transparent
+    }
+    val fg = when {
+        focused -> VibesColors.Obsidian
+        selected -> VibesColors.TextPrimary
+        else -> Color(0x8AFFFFFF)
+    }
+
+    Box(
+        modifier = Modifier
+            .graphicsLayer {
+                scaleX = scaleState.value
+                scaleY = scaleState.value
+            }
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg)
+            .onFocusChanged { focused = it.isFocused }
+            .onKeyEvent { e ->
+                if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
+                    onClick()
+                    true
+                } else false
+            }
+            .focusable()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 15.dp, vertical = 7.dp)
+    ) {
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            softWrap = false,
+            maxLines = 1,
+            modifier = Modifier.opticalButtonText()
+        )
+    }
+}
+
+@Composable
+private fun SettingsTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String
+) {
+    var boxFocused by remember { mutableStateOf(false) }
+    var isEditing by remember { mutableStateOf(false) }
+    var editingDismissed by remember { mutableStateOf(false) }
+    val boxFocus = remember { FocusRequester() }
+    val inputFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    val exitEditing: (Boolean) -> Unit = { dismissedByUser ->
+        keyboardController?.hide()
+        editingDismissed = dismissedByUser
+        isEditing = false
+    }
+
+    LaunchedEffect(boxFocused, isEditing, editingDismissed) {
+        if (boxFocused && !isEditing && !editingDismissed) {
+            delay(850)
+            isEditing = true
+        }
+    }
+
+    LaunchedEffect(isEditing) {
+        if (isEditing) {
+            runCatching { inputFocus.requestFocus() }
+            keyboardController?.show()
+        } else if (editingDismissed) {
+            runCatching { boxFocus.requestFocus() }
+        }
+    }
+
+    val highlighted = boxFocused || isEditing
+    val baseModifier = Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(10.dp))
+        .background(Color(0x10FFFFFF))
+        .then(
+            if (highlighted) Modifier.border(1.dp, Color(0xCCFFFFFF), RoundedCornerShape(10.dp))
+            else Modifier
+        )
+        .padding(horizontal = 14.dp, vertical = 11.dp)
+
+    if (!isEditing) {
+        Box(
+            modifier = baseModifier
+                .focusRequester(boxFocus)
+                .onFocusChanged {
+                    boxFocused = it.isFocused
+                    if (!it.isFocused && !isEditing) {
+                        editingDismissed = false
+                    }
+                }
+                .onKeyEvent { e ->
+                    if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
+                        editingDismissed = false
+                        isEditing = true
+                        true
+                    } else false
+                }
+                .focusable()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    editingDismissed = false
+                    isEditing = true
+                }
+        ) {
+            Text(
+                text = value.ifEmpty { placeholder },
+                color = if (value.isEmpty()) VibesColors.TextMuted else VibesColors.TextPrimary,
+                fontSize = 12.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    } else {
+        Box(modifier = baseModifier) {
+            if (value.isEmpty()) {
+                Text(text = placeholder, color = VibesColors.TextMuted, fontSize = 12.5.sp)
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = TextStyle(
+                    fontFamily = VibesFontFamily,
+                    color = VibesColors.TextPrimary,
+                    fontSize = 12.5.sp
+                ),
+                cursorBrush = SolidColor(VibesColors.TextPrimary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { exitEditing(true) }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(inputFocus)
+                    .onPreviewKeyEvent { e ->
+                        if (e.type == KeyEventType.KeyDown) {
+                            when (e.key) {
+                                Key.Back, Key.Escape -> {
+                                    exitEditing(true)
+                                    true
+                                }
+                                Key.DirectionUp -> {
+                                    exitEditing(false)
+                                    focusManager.moveFocus(FocusDirection.Up)
+                                    true
+                                }
+                                Key.DirectionDown -> {
+                                    exitEditing(false)
+                                    focusManager.moveFocus(FocusDirection.Down)
+                                    true
+                                }
+                                else -> false
+                            }
+                        } else false
+                    }
+            )
+        }
+    }
+}
+
+@Composable
+private fun CategoryItem(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = when {
+        focused -> VibesColors.FocusBorder
+        selected -> Color(0x1EFFFFFF)
+        else -> Color.Transparent
+    }
+    val fg = when {
+        focused -> VibesColors.Obsidian
+        selected -> VibesColors.TextPrimary
+        else -> Color(0x8CFFFFFF)
+    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .onFocusChanged { focused = it.isFocused }
+            .onKeyEvent { e ->
+                if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
+                    onClick()
+                    true
+                } else false
+            }
+            .focusable()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            softWrap = false,
+            maxLines = 1
+        )
+    }
+}

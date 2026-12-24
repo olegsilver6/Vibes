@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="obsidian">#000000</color>
+    <color name="deep_surface">#12151E</color>
+    <color name="accent_glow">#F5F7FA</color>
+</resources>

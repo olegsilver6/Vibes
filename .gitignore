@@ -1,0 +1,36 @@
+# Gradle / Kotlin / Android build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+captures/
+.cxx/
+.externalNativeBuild/
+
+# Local environment & signing secrets
+local.properties
+*.jks
+*.keystore
+keystore.properties
+
+# IDE files
+.idea/
+.openidea/
+*.iml
+*.iws
+*.ipr
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Compiled binaries & logs
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.log
+
+# Prebuilt upstream TorrServer native binaries (~60 MB each; fetch via scripts/download_torrserver.sh)
+app/src/main/jniLibs/**/*.so

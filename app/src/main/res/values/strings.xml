@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Vibes</string>
+    <string name="torrserver_channel_name">Vibes TorrServer</string>
+    <string name="torrserver_channel_desc">Встроенный сервис потокового воспроизведения торрентов</string>
+    <string name="torrserver_notif_title">Vibes — TorrServer активен</string>
+    <string name="torrserver_notif_text">Готов к воспроизведению торрентов</string>
+</resources>
