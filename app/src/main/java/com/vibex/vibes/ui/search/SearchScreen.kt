@@ -5,8 +5,9 @@ import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -27,11 +28,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -45,16 +47,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -66,32 +70,74 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vibex.vibes.ui.components.GlassActionButton
+import com.vibex.vibes.ui.components.LocalIsScrolling
+import com.vibex.vibes.ui.components.PillShape
 import com.vibex.vibes.ui.components.PosterMediaCard
 import com.vibex.vibes.ui.components.rememberImdbTitleRating
 import com.vibex.vibes.ui.components.rememberVerticalBringIntoViewSpec
 import com.vibex.vibes.ui.theme.VibesColors
-import com.vibex.vibes.ui.theme.opticalButtonText
 import com.vibex.vibes.ui.theme.VibesFontFamily
+import com.vibex.vibes.ui.theme.opticalButtonText
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private val ChipScaleSpec = tween<Float>(durationMillis = 90, easing = FastOutSlowInEasing)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SearchScreen(
     navFocusRequester: FocusRequester,
     contentFocusRequester: FocusRequester,
+    onRegisterMoveDown: ((() -> Boolean)?) -> Unit = {},
     onOpenDetails: (String, Int) -> Unit,
     vm: SearchViewModel = viewModel()
 ) {
     val state by vm.uiState.collectAsState()
     val recent by vm.recentQueries.collectAsState()
-    var inputFocused by remember { mutableStateOf(false) }
+    val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+
+    val scrollState = remember {
+        object {
+            var pinToTop = true
+            var lastGridRow = -1
+            var allowVerticalScroll = true
+        }
+    }
+
+    val pinHeaderToTop: () -> Unit = {
+        scrollState.pinToTop = true
+        scrollState.lastGridRow = 0
+        scrollState.allowVerticalScroll = true
+    }
+
+    DisposableEffect(Unit) {
+        onRegisterMoveDown {
+            pinHeaderToTop()
+            if (!runCatching { contentFocusRequester.requestFocus() }.isSuccess) {
+                scope.launch {
+                    gridState.animateScrollToItem(0)
+                    withFrameNanos { }
+                    runCatching { contentFocusRequester.requestFocus() }
+                }
+            }
+            true
+        }
+        onDispose { onRegisterMoveDown(null) }
+    }
 
     val voiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -117,189 +163,213 @@ fun SearchScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(VibesColors.Obsidian)
-            .padding(top = 92.dp, start = 34.dp, end = 34.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color(0x12FFFFFF))
-                    .then(
-                        if (inputFocused) Modifier.border(1.dp, Color(0xCCFFFFFF), RoundedCornerShape(50))
-                        else Modifier
-                    )
-                    .padding(horizontal = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = VibesColors.TextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Box(modifier = Modifier.weight(1f)) {
-                    if (state.query.isEmpty()) {
-                        Text(
-                            text = "Поиск фильмов и сериалов…",
-                            color = VibesColors.TextMuted,
-                            fontSize = 13.sp
-                        )
-                    }
-                    BasicTextField(
-                        value = state.query,
-                        onValueChange = { vm.onQueryChange(it) },
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            fontFamily = VibesFontFamily,
-                            color = VibesColors.TextPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Normal
-                        ),
-                        cursorBrush = SolidColor(VibesColors.TextPrimary),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { vm.submitQuery(state.query) }),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(contentFocusRequester)
-                            .focusProperties { up = navFocusRequester }
-                            .onFocusChanged { inputFocused = it.isFocused }
-                    )
-                }
-            }
+    val showRecent = recent.isNotEmpty() && state.query.isBlank()
+    val resultStartIndex = 1 + (if (showRecent) 1 else 0)
 
-            GlassActionButton(
-                text = "Голос",
-                onClick = { startVoiceSearch() },
-                modifier = Modifier.focusProperties { up = navFocusRequester },
-                leadingContent = { tint ->
-                    Icon(Icons.Rounded.Mic, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
-                }
-            )
-
-            if (state.query.isNotEmpty()) {
-                GlassActionButton(
-                    text = "Очистить",
-                    onClick = { vm.onQueryChange("") },
-                    modifier = Modifier.focusProperties { up = navFocusRequester },
-                    leadingContent = { tint ->
-                        Icon(Icons.Rounded.Clear, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
-                    }
-                )
-            }
+    val markGridItemFocused: (Int) -> Unit = { gridItemIndex ->
+        val row = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == gridItemIndex }?.row ?: gridItemIndex
+        scrollState.pinToTop = row <= 1
+        if (row != scrollState.lastGridRow) {
+            scrollState.lastGridRow = row
+            scrollState.allowVerticalScroll = true
         }
+    }
 
-        if (recent.isNotEmpty() && state.query.isBlank()) {
-            Column(
-                modifier = Modifier.padding(horizontal = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+    val verticalSpec = rememberVerticalBringIntoViewSpec(
+        centerFraction = 0.50f,
+        shouldPinToTop = { scrollState.pinToTop },
+        isAtTop = { gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0 },
+        topScrollRemainingPx = {
+            if (gridState.firstVisibleItemIndex == 0) {
+                gridState.firstVisibleItemScrollOffset.toFloat()
+            } else {
+                val avgSize = gridState.layoutInfo.visibleItemsInfo
+                    .firstOrNull()?.size?.height?.takeIf { it > 0 } ?: 260
+                (gridState.firstVisibleItemIndex * avgSize + gridState.firstVisibleItemScrollOffset).toFloat()
+            }
+        },
+        allowVerticalScroll = { scrollState.allowVerticalScroll }
+    )
+
+    CompositionLocalProvider(
+        LocalBringIntoViewSpec provides verticalSpec,
+        LocalIsScrolling provides { gridState.isScrollInProgress }
+    ) {
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Adaptive(minSize = 146.dp),
+            contentPadding = PaddingValues(top = 92.dp, bottom = 68.dp, start = 48.dp, end = 48.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(22.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .onPreviewKeyEvent { e ->
+                    if (e.type == KeyEventType.KeyDown) {
+                        when (e.key) {
+                            Key.DirectionUp, Key.DirectionDown, Key.PageUp, Key.PageDown ->
+                                scrollState.allowVerticalScroll = true
+                            Key.DirectionLeft, Key.DirectionRight ->
+                                scrollState.allowVerticalScroll = false
+                            else -> Unit
+                        }
+                    }
+                    false
+                }
+        ) {
+            item(
+                key = "search_bar",
+                span = { GridItemSpan(maxLineSpan) },
+                contentType = "search_bar"
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "Недавние",
-                        color = VibesColors.TextSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
+                    VoiceCircleButton(
+                        onClick = { startVoiceSearch() },
+                        onFocused = pinHeaderToTop,
+                        modifier = Modifier.focusProperties { up = navFocusRequester }
                     )
-                    ClearHistoryChip(onClick = { vm.clearHistory() })
-                }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(recent, key = { it.query }) { item ->
-                        RecentChip(
-                            text = item.query,
-                            onClick = { vm.submitQuery(item.query) }
+
+                    DelayedSearchInput(
+                        query = state.query,
+                        onQueryChange = { vm.onQueryChange(it) },
+                        onSubmit = { vm.submitQuery(it) },
+                        boxFocusRequester = contentFocusRequester,
+                        navFocusRequester = navFocusRequester,
+                        onFocused = pinHeaderToTop,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    if (state.query.isNotEmpty()) {
+                        GlassActionButton(
+                            text = "Очистить",
+                            onClick = { vm.onQueryChange("") },
+                            modifier = Modifier
+                                .focusProperties { up = navFocusRequester }
+                                .onFocusChanged { if (it.isFocused) pinHeaderToTop() },
+                            leadingContent = { tint ->
+                                Icon(Icons.Rounded.Clear, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
+                            }
                         )
                     }
                 }
             }
-        }
 
-        when {
-            state.isLoading -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Color(0x99FFFFFF), strokeWidth = 1.75.dp, modifier = Modifier.size(26.dp))
-                }
-            }
-            state.results.isEmpty() && state.query.trim().length >= 2 -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = "Ничего не найдено по запросу «${state.query.trim()}»",
-                        color = VibesColors.TextSecondary,
-                        fontSize = 13.sp
-                    )
-                }
-            }
-            state.results.isEmpty() -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = "Введите название фильма или сериала, либо нажмите «Голос»",
-                        color = VibesColors.TextMuted,
-                        fontSize = 12.5.sp
-                    )
-                }
-            }
-            else -> {
-                val gridState = rememberLazyGridState()
-                val scrollState = remember(state.query) {
-                    object {
-                        var lastGridRow = -1
-                        var lastRowChangeMs = 0L
-                        var allowVerticalScroll = true
-                    }
-                }
-                val markGridItemFocused: (Int) -> Unit = { idx ->
-                    val row = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == idx }?.row ?: idx
-                    val now = android.os.SystemClock.uptimeMillis()
-                    if (row != scrollState.lastGridRow) {
-                        scrollState.lastGridRow = row
-                        scrollState.lastRowChangeMs = now
-                        scrollState.allowVerticalScroll = true
-                    } else if (now - scrollState.lastRowChangeMs > 280L) {
-                        scrollState.allowVerticalScroll = false
-                    }
-                }
-                val verticalSpec = rememberVerticalBringIntoViewSpec(
-                    centerFraction = 0.50f,
-                    allowVerticalScroll = { scrollState.allowVerticalScroll }
-                )
-                CompositionLocalProvider(LocalBringIntoViewSpec provides verticalSpec) {
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Adaptive(minSize = 146.dp),
-                        contentPadding = PaddingValues(top = 20.dp, bottom = 68.dp, start = 14.dp, end = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(22.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        itemsIndexed(state.results, key = { _, it -> it.mediaKey }) { idx, item ->
-                            val imdbRating = rememberImdbTitleRating(item.resolvedMediaType, item.id)
-                            PosterMediaCard(
-                                title = item.displayTitle,
-                                posterUrl = vm.imageUrl(item.posterPath, "w342"),
-                                rating = item.voteAverage,
-                                imdbRating = imdbRating,
-                                year = item.year,
-                                onFocused = { markGridItemFocused(idx) },
-                                onClick = { onOpenDetails(item.resolvedMediaType, item.id) }
+            if (showRecent) {
+                item(
+                    key = "recent",
+                    span = { GridItemSpan(maxLineSpan) },
+                    contentType = "recent"
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Недавние",
+                                color = VibesColors.TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            ClearHistoryChip(
+                                onClick = { vm.clearHistory() },
+                                onFocused = pinHeaderToTop
                             )
                         }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(recent, key = { it.query }, contentType = { "recent_chip" }) { item ->
+                                RecentChip(
+                                    text = item.query,
+                                    onClick = { vm.submitQuery(item.query) },
+                                    onFocused = pinHeaderToTop
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            when {
+                state.isLoading -> {
+                    item(
+                        key = "loading",
+                        span = { GridItemSpan(maxLineSpan) },
+                        contentType = "status"
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(320.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = Color(0x99FFFFFF),
+                                strokeWidth = 1.75.dp,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    }
+                }
+                state.results.isEmpty() && state.query.trim().length >= 2 -> {
+                    item(
+                        key = "empty_results",
+                        span = { GridItemSpan(maxLineSpan) },
+                        contentType = "status"
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(320.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Ничего не найдено по запросу «${state.query.trim()}»",
+                                color = VibesColors.TextSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+                state.results.isEmpty() -> {
+                    item(
+                        key = "empty_prompt",
+                        span = { GridItemSpan(maxLineSpan) },
+                        contentType = "status"
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(320.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Введите название фильма или сериала, либо нажмите на микрофон",
+                                color = VibesColors.TextMuted,
+                                fontSize = 12.5.sp
+                            )
+                        }
+                    }
+                }
+                else -> {
+                    itemsIndexed(
+                        items = state.results,
+                        key = { _, it -> it.mediaKey },
+                        contentType = { _, _ -> "poster_card" }
+                    ) { idx, item ->
+                        val imdbRating = rememberImdbTitleRating(item.resolvedMediaType, item.id)
+                        PosterMediaCard(
+                            title = item.displayTitle,
+                            posterUrl = vm.imageUrl(item.posterPath, "w342"),
+                            rating = item.voteAverage,
+                            imdbRating = imdbRating,
+                            year = item.year,
+                            onFocused = { markGridItemFocused(idx + resultStartIndex) },
+                            onClick = { onOpenDetails(item.resolvedMediaType, item.id) }
+                        )
                     }
                 }
             }
@@ -308,25 +378,252 @@ fun SearchScreen(
 }
 
 @Composable
-private fun RecentChip(
-    text: String,
-    onClick: () -> Unit
+private fun VoiceCircleButton(
+    onClick: () -> Unit,
+    onFocused: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scaleState = animateFloatAsState(
-        targetValue = if (focused) 1.03f else 1f,
-        animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
-        label = "recentScale"
-    )
+    var scaleAnim by remember { mutableStateOf<Animatable<Float, AnimationVector1D>?>(null) }
+    val activeScale = scaleAnim
+    if (activeScale != null) {
+        LaunchedEffect(focused) {
+            activeScale.animateTo(if (focused) 1.06f else 1f, animationSpec = ChipScaleSpec)
+        }
+    }
+    val bgColor = if (focused) VibesColors.FocusBorder else Color(0x1CFFFFFF)
+    val tint = if (focused) VibesColors.Obsidian else Color(0xE6FFFFFF)
+
+    Box(
+        modifier = modifier
+            .size(42.dp)
+            .zIndex(if (focused) 1f else 0f)
+            .graphicsLayer {
+                val s = scaleAnim?.value ?: 1f
+                scaleX = s
+                scaleY = s
+            }
+            .background(bgColor, CircleShape)
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) {
+                    if (scaleAnim == null) scaleAnim = Animatable(1f)
+                    onFocused()
+                }
+            }
+            .onKeyEvent { e ->
+                if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
+                    onClick()
+                    true
+                } else false
+            }
+            .focusable()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Mic,
+            contentDescription = "Голосовой поиск",
+            tint = tint,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun DelayedSearchInput(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSubmit: (String) -> Unit,
+    boxFocusRequester: FocusRequester,
+    navFocusRequester: FocusRequester,
+    onFocused: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var boxFocused by remember { mutableStateOf(false) }
+    var isEditing by remember { mutableStateOf(false) }
+    var editingDismissed by remember { mutableStateOf(false) }
+    val inputFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    val exitEditing: (Boolean) -> Unit = { dismissedByUser ->
+        keyboardController?.hide()
+        editingDismissed = dismissedByUser
+        isEditing = false
+    }
+
+    LaunchedEffect(boxFocused, isEditing, editingDismissed) {
+        if (boxFocused && !isEditing && !editingDismissed) {
+            delay(850)
+            isEditing = true
+        }
+    }
+
+    LaunchedEffect(isEditing) {
+        if (isEditing) {
+            runCatching { inputFocus.requestFocus() }
+            keyboardController?.show()
+        } else if (editingDismissed) {
+            runCatching { boxFocusRequester.requestFocus() }
+        }
+    }
+
+    val highlighted = boxFocused || isEditing
+    val baseModifier = modifier
+        .height(42.dp)
+        .background(Color(0x12FFFFFF), PillShape)
+        .then(
+            if (highlighted) Modifier.border(1.dp, Color(0xCCFFFFFF), PillShape)
+            else Modifier
+        )
+        .padding(horizontal = 18.dp)
+
+    if (!isEditing) {
+        Row(
+            modifier = baseModifier
+                .focusRequester(boxFocusRequester)
+                .focusProperties { up = navFocusRequester }
+                .onFocusChanged {
+                    boxFocused = it.isFocused
+                    if (it.isFocused) {
+                        onFocused()
+                    } else if (!isEditing) {
+                        editingDismissed = false
+                    }
+                }
+                .onKeyEvent { e ->
+                    if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
+                        editingDismissed = false
+                        isEditing = true
+                        true
+                    } else false
+                }
+                .focusable()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    editingDismissed = false
+                    isEditing = true
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = VibesColors.TextSecondary,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = query.ifEmpty { "Поиск фильмов и сериалов…" },
+                color = if (query.isEmpty()) VibesColors.TextMuted else VibesColors.TextPrimary,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    } else {
+        Row(
+            modifier = baseModifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = VibesColors.TextSecondary,
+                modifier = Modifier.size(16.dp)
+            )
+            Box(modifier = Modifier.weight(1f)) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = "Поиск фильмов и сериалов…",
+                        color = VibesColors.TextMuted,
+                        fontSize = 13.sp
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        fontFamily = VibesFontFamily,
+                        color = VibesColors.TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Normal
+                    ),
+                    cursorBrush = SolidColor(VibesColors.TextPrimary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = {
+                        onSubmit(query)
+                        exitEditing(true)
+                    }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(inputFocus)
+                        .onPreviewKeyEvent { e ->
+                            if (e.type == KeyEventType.KeyDown) {
+                                when (e.key) {
+                                    Key.Back, Key.Escape -> {
+                                        exitEditing(true)
+                                        true
+                                    }
+                                    Key.DirectionUp -> {
+                                        exitEditing(false)
+                                        runCatching { navFocusRequester.requestFocus() }
+                                        true
+                                    }
+                                    Key.DirectionDown -> {
+                                        exitEditing(false)
+                                        focusManager.moveFocus(FocusDirection.Down)
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            } else false
+                        }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentChip(
+    text: String,
+    onClick: () -> Unit,
+    onFocused: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    var scaleAnim by remember { mutableStateOf<Animatable<Float, AnimationVector1D>?>(null) }
+    val activeScale = scaleAnim
+    if (activeScale != null) {
+        LaunchedEffect(focused) {
+            activeScale.animateTo(if (focused) 1.03f else 1f, animationSpec = ChipScaleSpec)
+        }
+    }
     Box(
         modifier = Modifier
             .graphicsLayer {
-                scaleX = scaleState.value
-                scaleY = scaleState.value
+                val s = scaleAnim?.value ?: 1f
+                scaleX = s
+                scaleY = s
             }
-            .clip(RoundedCornerShape(50))
-            .background(if (focused) VibesColors.FocusBorder else Color(0x14FFFFFF))
-            .onFocusChanged { focused = it.isFocused }
+            .background(if (focused) VibesColors.FocusBorder else Color(0x14FFFFFF), PillShape)
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) {
+                    if (scaleAnim == null) scaleAnim = Animatable(1f)
+                    onFocused()
+                }
+            }
             .onKeyEvent { e ->
                 if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
                     onClick()
@@ -355,27 +652,35 @@ private fun RecentChip(
 
 @Composable
 private fun ClearHistoryChip(
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onFocused: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     var centerDownReceived by remember { mutableStateOf(false) }
-    val scaleState = animateFloatAsState(
-        targetValue = if (focused) 1.03f else 1f,
-        animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
-        label = "clearHistoryScale"
-    )
+    var scaleAnim by remember { mutableStateOf<Animatable<Float, AnimationVector1D>?>(null) }
+    val activeScale = scaleAnim
+    if (activeScale != null) {
+        LaunchedEffect(focused) {
+            activeScale.animateTo(if (focused) 1.03f else 1f, animationSpec = ChipScaleSpec)
+        }
+    }
     val fg = if (focused) VibesColors.Obsidian else Color(0x99FFFFFF)
     Row(
         modifier = Modifier
             .graphicsLayer {
-                scaleX = scaleState.value
-                scaleY = scaleState.value
+                val s = scaleAnim?.value ?: 1f
+                scaleX = s
+                scaleY = s
             }
-            .clip(RoundedCornerShape(50))
-            .background(if (focused) VibesColors.FocusBorder else Color(0x12FFFFFF))
+            .background(if (focused) VibesColors.FocusBorder else Color(0x12FFFFFF), PillShape)
             .onFocusChanged {
                 focused = it.isFocused
-                if (!it.isFocused) centerDownReceived = false
+                if (it.isFocused) {
+                    if (scaleAnim == null) scaleAnim = Animatable(1f)
+                    onFocused()
+                } else {
+                    centerDownReceived = false
+                }
             }
             .onKeyEvent { e ->
                 val isCenter = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter

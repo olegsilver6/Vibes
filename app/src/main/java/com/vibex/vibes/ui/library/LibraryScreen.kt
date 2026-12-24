@@ -1,17 +1,16 @@
 package com.vibex.vibes.ui.library
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -22,18 +21,20 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -41,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import com.vibex.vibes.VibesApp
 import com.vibex.vibes.data.settings.AppSettings
 import com.vibex.vibes.ui.components.GlassActionButton
+import com.vibex.vibes.ui.components.LocalIsScrolling
 import com.vibex.vibes.ui.components.PosterMediaCard
 import com.vibex.vibes.ui.components.rememberImdbTitleRating
 import com.vibex.vibes.ui.components.rememberVerticalBringIntoViewSpec
@@ -87,13 +89,23 @@ fun LibraryScreen(
     }
 
     val gridState = rememberLazyGridState()
+    val scrollState = remember(mode) {
+        object {
+            var pinToTop = true
+            var lastGridRow = -1
+            var allowVerticalScroll = true
+        }
+    }
+
     DisposableEffect(mode, hasItems) {
         onRegisterMoveDown(
             if (hasItems) {
                 {
+                    scrollState.pinToTop = true
+                    scrollState.allowVerticalScroll = true
                     if (!runCatching { contentFocusRequester.requestFocus() }.isSuccess) {
                         scope.launch {
-                            gridState.scrollToItem(0)
+                            gridState.animateScrollToItem(0)
                             withFrameNanos { }
                             runCatching { contentFocusRequester.requestFocus() }
                         }
@@ -104,40 +116,48 @@ fun LibraryScreen(
         )
         onDispose { onRegisterMoveDown(null) }
     }
-    val scrollState = remember(mode) {
-        object {
-            var lastGridRow = -1
-            var lastRowChangeMs = 0L
-            var allowVerticalScroll = true
-        }
-    }
-    val markGridItemFocused: (Int) -> Unit = { idx ->
-        val row = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == idx }?.row ?: idx
-        val now = android.os.SystemClock.uptimeMillis()
+
+    val markGridItemFocused: (Int) -> Unit = { gridItemIndex ->
+        val row = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == gridItemIndex }?.row ?: gridItemIndex
+        scrollState.pinToTop = row <= 1
         if (row != scrollState.lastGridRow) {
             scrollState.lastGridRow = row
-            scrollState.lastRowChangeMs = now
             scrollState.allowVerticalScroll = true
-        } else if (now - scrollState.lastRowChangeMs > 280L) {
-            scrollState.allowVerticalScroll = false
         }
     }
+
+    val verticalScrollKeysModifier = Modifier.onPreviewKeyEvent { e ->
+        if (e.type == KeyEventType.KeyDown) {
+            when (e.key) {
+                Key.DirectionUp, Key.DirectionDown, Key.PageUp, Key.PageDown ->
+                    scrollState.allowVerticalScroll = true
+                Key.DirectionLeft, Key.DirectionRight ->
+                    scrollState.allowVerticalScroll = false
+                else -> Unit
+            }
+        }
+        false
+    }
+
     val verticalSpec = rememberVerticalBringIntoViewSpec(
         centerFraction = 0.50f,
+        shouldPinToTop = { scrollState.pinToTop },
+        isAtTop = { gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0 },
+        topScrollRemainingPx = {
+            if (gridState.firstVisibleItemIndex == 0) {
+                gridState.firstVisibleItemScrollOffset.toFloat()
+            } else {
+                val avgSize = gridState.layoutInfo.visibleItemsInfo
+                    .firstOrNull()?.size?.height?.takeIf { it > 0 } ?: 260
+                (gridState.firstVisibleItemIndex * avgSize + gridState.firstVisibleItemScrollOffset).toFloat()
+            }
+        },
         allowVerticalScroll = { scrollState.allowVerticalScroll }
     )
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(VibesColors.Obsidian)
-            .padding(top = 92.dp, start = 34.dp, end = 34.dp, bottom = 0.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    val headerContent: @Composable () -> Unit = {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -164,31 +184,69 @@ fun LibraryScreen(
                 GlassActionButton(
                     text = "Очистить",
                     onClick = { scope.launch { app.database.watchHistoryDao().clearAll() } },
-                    modifier = Modifier.focusProperties { up = navFocusRequester }
+                    modifier = Modifier
+                        .focusProperties { up = navFocusRequester }
+                        .onFocusChanged {
+                            if (it.isFocused) {
+                                scrollState.pinToTop = true
+                                scrollState.lastGridRow = 0
+                                scrollState.allowVerticalScroll = true
+                            }
+                        }
                 )
             }
         }
+    }
 
-        if (mode == LibraryMode.FAVORITES) {
-            if (favorites.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = "В избранном пока пусто. Добавляйте фильмы и сериалы на их карточке.",
-                        color = VibesColors.TextMuted,
-                        fontSize = 13.sp
-                    )
-                }
-            } else {
-                CompositionLocalProvider(LocalBringIntoViewSpec provides verticalSpec) {
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Adaptive(minSize = 146.dp),
-                        contentPadding = PaddingValues(top = 20.dp, bottom = 68.dp, start = 14.dp, end = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(22.dp),
-                        modifier = Modifier.fillMaxSize()
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (!hasItems) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 92.dp, start = 48.dp, end = 48.dp)
+            ) {
+                headerContent()
+            }
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = if (mode == LibraryMode.FAVORITES) {
+                        "В избранном пока пусто. Добавляйте фильмы и сериалы на их карточке."
+                    } else {
+                        "История просмотров пока пуста."
+                    },
+                    color = VibesColors.TextMuted,
+                    fontSize = 13.sp
+                )
+            }
+        } else {
+            CompositionLocalProvider(
+                LocalBringIntoViewSpec provides verticalSpec,
+                LocalIsScrolling provides { gridState.isScrollInProgress }
+            ) {
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Adaptive(minSize = 146.dp),
+                    contentPadding = PaddingValues(top = 92.dp, bottom = 68.dp, start = 48.dp, end = 48.dp),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(22.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(verticalScrollKeysModifier)
+                ) {
+                    item(
+                        key = "library_header",
+                        span = { GridItemSpan(maxLineSpan) },
+                        contentType = "header"
                     ) {
-                        itemsIndexed(favorites, key = { _, it -> it.mediaKey }) { idx, fav ->
+                        headerContent()
+                    }
+
+                    if (mode == LibraryMode.FAVORITES) {
+                        itemsIndexed(
+                            items = favorites,
+                            key = { _, it -> it.mediaKey },
+                            contentType = { _, _ -> "poster_card" }
+                        ) { idx, fav ->
                             val imdbRating = rememberImdbTitleRating(fav.mediaType, fav.tmdbId)
                             PosterMediaCard(
                                 title = fav.title,
@@ -196,36 +254,19 @@ fun LibraryScreen(
                                 rating = fav.rating,
                                 imdbRating = imdbRating,
                                 year = fav.year,
-                                onFocused = { markGridItemFocused(idx) },
+                                onFocused = { markGridItemFocused(idx + 1) },
                                 onClick = { onOpenDetails(fav.mediaType, fav.tmdbId) },
                                 modifier = if (idx == 0) {
                                     Modifier.focusRequester(contentFocusRequester)
                                 } else Modifier
                             )
                         }
-                    }
-                }
-            }
-        } else {
-            if (history.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = "История просмотров пока пуста.",
-                        color = VibesColors.TextMuted,
-                        fontSize = 13.sp
-                    )
-                }
-            } else {
-                CompositionLocalProvider(LocalBringIntoViewSpec provides verticalSpec) {
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Adaptive(minSize = 146.dp),
-                        contentPadding = PaddingValues(top = 20.dp, bottom = 68.dp, start = 14.dp, end = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(22.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        itemsIndexed(history, key = { _, it -> it.mediaKey }) { idx, item ->
+                    } else {
+                        itemsIndexed(
+                            items = history,
+                            key = { _, it -> it.mediaKey },
+                            contentType = { _, _ -> "poster_card" }
+                        ) { idx, item ->
                             val epCode = FormatUtils.episodeCode(item.lastSeason, item.lastEpisode)
                             val meta = listOf(item.year, epCode, if (item.progressPercent > 0) "${item.progressPercent}%" else "")
                                 .filter { it.isNotBlank() }
@@ -237,7 +278,7 @@ fun LibraryScreen(
                                 rating = item.rating,
                                 imdbRating = imdbRating,
                                 year = meta,
-                                onFocused = { markGridItemFocused(idx) },
+                                onFocused = { markGridItemFocused(idx + 1) },
                                 onClick = { onOpenDetails(item.mediaType, item.tmdbId) },
                                 modifier = if (idx == 0) {
                                     Modifier.focusRequester(contentFocusRequester)
