@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,25 +65,40 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
+import com.vibex.vibes.BuildConfig
 import com.vibex.vibes.data.settings.AppSettings
 import com.vibex.vibes.data.settings.CatalogFilterMode
 import com.vibex.vibes.data.settings.SubtitleColor
 import com.vibex.vibes.data.settings.SubtitleSize
+import com.vibex.vibes.data.update.AppUpdateManager
+import com.vibex.vibes.data.update.UpdateState
 import com.vibex.vibes.torrserver.TorrServerState
 import com.vibex.vibes.ui.components.GlassActionButton
+import com.vibex.vibes.ui.components.PillShape
 import com.vibex.vibes.ui.theme.VibesColors
-import com.vibex.vibes.ui.theme.opticalButtonText
 import com.vibex.vibes.ui.theme.VibesFontFamily
+import com.vibex.vibes.ui.theme.opticalButtonText
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(
     navFocusRequester: FocusRequester,
     contentFocusRequester: FocusRequester,
+    initialSection: Int = 0,
+    onConsumeInitialSection: () -> Unit = {},
     vm: SettingsViewModel = viewModel()
 ) {
     val settings by vm.settings.collectAsState()
     val tsState by vm.torrServerState.collectAsState()
-    var section by remember { mutableIntStateOf(0) }
+    val updateState by vm.updateState.collectAsState()
+    var section by remember { mutableIntStateOf(initialSection) }
+
+    LaunchedEffect(initialSection) {
+        if (initialSection != 0) {
+            section = initialSection
+            onConsumeInitialSection()
+        }
+    }
 
     LaunchedEffect(Unit) {
         runCatching { contentFocusRequester.requestFocus() }
@@ -128,6 +144,11 @@ fun SettingsScreen(
                 selected = section == 2,
                 onClick = { section = 2 }
             )
+            CategoryItem(
+                label = "О программе",
+                selected = section == 3,
+                onClick = { section = 3 }
+            )
         }
 
         // Single razor-thin vertical hairline divider
@@ -151,6 +172,7 @@ fun SettingsScreen(
                 0 -> PlaybackSection(settings, vm)
                 1 -> TorrServerSection(settings, tsState, vm)
                 2 -> NetworkSection(settings, vm)
+                3 -> AboutSection(updateState, vm)
             }
         }
     }
@@ -337,6 +359,177 @@ private fun NetworkSection(settings: AppSettings, vm: SettingsViewModel) {
             GlassActionButton(text = "Очистить", onClick = { vm.setTmdbProxyUrl("") })
         }
     }
+}
+
+@Composable
+private fun AboutSection(updateState: UpdateState, vm: SettingsViewModel) {
+    SettingBlock(
+        title = "Vibes",
+        subtitle = "Онлайн торрент-кинотеатр для Android TV / Google TV"
+    ) {
+        Text(
+            text = "Потоковый просмотр фильмов и сериалов с торрентов на телевизоре без внешних серверов. Поддерживает 4K HDR / Dolby Vision, встроенный TorrServer, рейтинги IMDb, пропуск заставок и автовоспроизведение серий.",
+            color = Color(0xCCFFFFFF),
+            fontSize = 12.5.sp,
+            lineHeight = 19.sp
+        )
+    }
+
+    SectionDivider()
+
+    SettingBlock(
+        title = "Версия и обновления",
+        subtitle = "Текущая версия: ${BuildConfig.VERSION_NAME} (сборка ${BuildConfig.VERSION_CODE})"
+    ) {
+        val btnText = when (updateState) {
+            is UpdateState.Checking -> "Проверка обновлений…"
+            is UpdateState.Available -> "Обновить приложение (v${updateState.release.version})"
+            is UpdateState.Downloading -> "Скачивание v${updateState.release.version}… ${updateState.progressPercent}%"
+            is UpdateState.ReadyToInstall -> "Установить обновление (v${updateState.release.version})"
+            is UpdateState.Idle, is UpdateState.UpToDate, is UpdateState.Error -> "Проверить обновления"
+        }
+        val showSpinner = updateState is UpdateState.Checking || updateState is UpdateState.Downloading
+
+        GlassActionButton(
+            text = btnText,
+            primary = true,
+            onClick = {
+                when (updateState) {
+                    is UpdateState.Available -> vm.downloadAndInstallUpdate(updateState.release)
+                    is UpdateState.ReadyToInstall -> vm.installReadyUpdate(updateState.apkFile)
+                    is UpdateState.Idle, is UpdateState.UpToDate, is UpdateState.Error -> vm.checkForUpdates()
+                    is UpdateState.Checking, is UpdateState.Downloading -> Unit
+                }
+            },
+            leadingContent = if (showSpinner) {
+                { tint ->
+                    CircularProgressIndicator(
+                        color = tint,
+                        strokeWidth = 1.75.dp,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            } else null
+        )
+
+        when (updateState) {
+            is UpdateState.Available -> {
+                val release = updateState.release
+                Spacer(modifier = Modifier.height(6.dp))
+                val sizeLabel = formatApkSizeMb(release.apkSizeBytes)
+                Text(
+                    text = buildString {
+                        append("Доступна новая версия v${release.version}")
+                        if (sizeLabel.isNotEmpty()) append("  ·  $sizeLabel")
+                    },
+                    color = VibesColors.Emerald.copy(alpha = 0.9f),
+                    fontSize = 12.sp
+                )
+                if (release.notes.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = release.notes,
+                        color = Color(0xA6FFFFFF),
+                        fontSize = 11.5.sp,
+                        lineHeight = 17.sp,
+                        maxLines = 6,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            is UpdateState.Downloading -> {
+                val progressFraction = (updateState.progressPercent / 100f).coerceIn(0.02f, 1f)
+                Spacer(modifier = Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.75f)
+                        .height(4.dp)
+                        .background(Color(0x26FFFFFF), PillShape)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progressFraction)
+                            .height(4.dp)
+                            .background(VibesColors.TextPrimary, PillShape)
+                    )
+                }
+                val dlMb = formatApkSizeMb(updateState.downloadedBytes)
+                val totalMb = formatApkSizeMb(updateState.totalBytes)
+                if (totalMb.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "$dlMb / $totalMb",
+                        color = VibesColors.TextSecondary,
+                        fontSize = 11.5.sp
+                    )
+                }
+            }
+            is UpdateState.ReadyToInstall -> {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Файл загружен. Если установка не открылась, разрешите установку из неизвестных источников и нажмите кнопку выше.",
+                    color = VibesColors.TextSecondary,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp
+                )
+            }
+            is UpdateState.UpToDate -> {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "У вас установлена последняя версия",
+                    color = VibesColors.Emerald.copy(alpha = 0.85f),
+                    fontSize = 12.sp
+                )
+            }
+            is UpdateState.Error -> {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Не удалось проверить обновления: ${updateState.message}",
+                    color = VibesColors.Danger,
+                    fontSize = 12.sp
+                )
+            }
+            is UpdateState.Idle, is UpdateState.Checking -> Unit
+        }
+    }
+
+    SectionDivider()
+
+    SettingBlock("Информация") {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            InfoRow("Разработчик", AppUpdateManager.REPO_OWNER)
+            InfoRow("Репозиторий", "github.com/${AppUpdateManager.REPO_OWNER}/${AppUpdateManager.REPO_NAME}")
+            InfoRow("Лицензия", "GNU GPL v3.0")
+            InfoRow("Данные и движок", "TMDB  ·  IMDb  ·  JacRed  ·  TorrServer  ·  Media3")
+        }
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = VibesColors.TextMuted,
+            fontSize = 12.sp,
+            modifier = Modifier.width(140.dp)
+        )
+        Text(
+            text = value,
+            color = Color(0xD9FFFFFF),
+            fontSize = 12.5.sp
+        )
+    }
+}
+
+private fun formatApkSizeMb(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    val mb = bytes / (1024.0 * 1024.0)
+    return String.format(Locale.US, "%.1f МБ", mb)
 }
 
 @Composable

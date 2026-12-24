@@ -16,6 +16,7 @@ import com.vibex.vibes.data.net.TmdbImageFallbackInterceptor
 import com.vibex.vibes.data.settings.SettingsRepository
 import com.vibex.vibes.data.skip.SkipIntroClient
 import com.vibex.vibes.data.tmdb.TmdbClient
+import com.vibex.vibes.data.update.AppUpdateManager
 import com.vibex.vibes.domain.autoplay.AutoplayOrchestrator
 import com.vibex.vibes.domain.autoplay.PlaybackSession
 import com.vibex.vibes.torrserver.TorrServerClient
@@ -44,6 +45,8 @@ class VibesApp : Application(), ImageLoaderFactory {
     lateinit var jacRedClient: JacRedClient
         private set
     lateinit var autoplayOrchestrator: AutoplayOrchestrator
+        private set
+    lateinit var appUpdateManager: AppUpdateManager
         private set
 
     // Active playback session passed safely from Details/Home -> Player without Intent parcel size limits
@@ -75,6 +78,8 @@ class VibesApp : Application(), ImageLoaderFactory {
             episodeProgressDao = database.episodeProgressDao(),
             settingsRepository = settingsRepository
         )
+        appUpdateManager = AppUpdateManager(this, settingsRepository, sharedHttpClient)
+        appUpdateManager.scheduleDailyCheck()
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {

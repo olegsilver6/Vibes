@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.CoroutineScope
@@ -87,6 +88,7 @@ class SettingsRepository(private val context: Context) {
         val TMDB_PROXY_URL = stringPreferencesKey("tmdb_proxy_url")
         val CATALOG_FILTER_MODE = stringPreferencesKey("catalog_filter_mode")
         val SHOW_RATINGS = booleanPreferencesKey("show_ratings")
+        val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
     }
 
     private val cacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -168,5 +170,12 @@ class SettingsRepository(private val context: Context) {
     suspend fun setShowRatings(show: Boolean) {
         cachedSettings = current().copy(showRatings = show)
         context.dataStore.edit { it[Keys.SHOW_RATINGS] = show }
+    }
+
+    suspend fun lastUpdateCheckMs(): Long =
+        context.dataStore.data.first()[Keys.LAST_UPDATE_CHECK_MS] ?: 0L
+
+    suspend fun setLastUpdateCheckMs(timestampMs: Long) {
+        context.dataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = timestampMs }
     }
 }

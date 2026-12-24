@@ -32,6 +32,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        window.setBackgroundDrawable(null)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        (application as VibesApp).appUpdateManager.onActivityResumed()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

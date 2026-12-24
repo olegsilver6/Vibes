@@ -8,11 +8,14 @@ import com.vibex.vibes.data.settings.AppSettings
 import com.vibex.vibes.data.settings.CatalogFilterMode
 import com.vibex.vibes.data.settings.SubtitleColor
 import com.vibex.vibes.data.settings.SubtitleSize
+import com.vibex.vibes.data.update.UpdateReleaseInfo
+import com.vibex.vibes.data.update.UpdateState
 import com.vibex.vibes.torrserver.TorrServerState
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as VibesApp
@@ -23,6 +26,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
 
     val torrServerState: StateFlow<TorrServerState> = tsManager.state
+    val updateState: StateFlow<UpdateState> = app.appUpdateManager.state
 
     fun setMaxQuality(quality: Int) {
         viewModelScope.launch { repo.setMaxQuality(quality) }
@@ -74,5 +78,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun restartTorrServer() {
         tsManager.restartService()
+    }
+
+    fun checkForUpdates() {
+        app.appUpdateManager.checkForUpdates(manual = true)
+    }
+
+    fun downloadAndInstallUpdate(release: UpdateReleaseInfo) {
+        app.appUpdateManager.downloadAndInstall(release)
+    }
+
+    fun installReadyUpdate(apkFile: File) {
+        app.appUpdateManager.triggerInstall(apkFile)
     }
 }
