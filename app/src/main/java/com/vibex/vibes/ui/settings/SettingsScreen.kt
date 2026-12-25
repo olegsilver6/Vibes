@@ -60,6 +60,8 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,9 +69,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
 import com.vibex.vibes.BuildConfig
 import com.vibex.vibes.data.settings.AppSettings
+import com.vibex.vibes.data.settings.AudioPreference
 import com.vibex.vibes.data.settings.CatalogFilterMode
 import com.vibex.vibes.data.settings.SubtitleColor
 import com.vibex.vibes.data.settings.SubtitleSize
+import com.vibex.vibes.data.settings.TorrServerMode
+import com.vibex.vibes.data.settings.TorrentSizePreset
 import com.vibex.vibes.data.update.AppUpdateManager
 import com.vibex.vibes.data.update.UpdateState
 import com.vibex.vibes.torrserver.TorrServerState
@@ -200,6 +205,32 @@ private fun PlaybackSection(settings: AppSettings, vm: SettingsViewModel) {
 
     SectionDivider()
 
+    SettingBlock(
+        title = "Размер раздачи (автовыбор)",
+        subtitle = "Ограничивает объём файла при автозапуске для медленного интернета"
+    ) {
+        SegmentedControlRow(
+            options = TorrentSizePreset.entries.map { it to it.label },
+            selectedValue = settings.torrentSizePreset,
+            onSelect = { vm.setTorrentSizePreset(it) }
+        )
+    }
+
+    SectionDivider()
+
+    SettingBlock(
+        title = "Предпочитаемая озвучка",
+        subtitle = "Приоритет при автовыборе раздачи и аудиодорожки"
+    ) {
+        SegmentedControlRow(
+            options = AudioPreference.entries.map { it to it.label },
+            selectedValue = settings.audioPreference,
+            onSelect = { vm.setAudioPreference(it) }
+        )
+    }
+
+    SectionDivider()
+
     SettingBlock("Размер субтитров") {
         SegmentedControlRow(
             options = SubtitleSize.entries.map { it to it.label },
@@ -223,8 +254,7 @@ private fun PlaybackSection(settings: AppSettings, vm: SettingsViewModel) {
         modifier = Modifier
             .fillMaxWidth()
             .height(72.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0x0AFFFFFF)),
+            .background(Color(0x0CFFFFFF), RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center
     ) {
         val previewSp = when (settings.subtitleSize) {
@@ -248,14 +278,50 @@ private fun TorrServerSection(
     state: TorrServerState,
     vm: SettingsViewModel
 ) {
+    val isExternal = settings.torrServerMode == TorrServerMode.EXTERNAL
+    var urlInput by remember { mutableStateOf(settings.torrServerExternalUrl) }
+    var userInput by remember { mutableStateOf(settings.torrServerExternalUser) }
+    var passInput by remember { mutableStateOf(settings.torrServerExternalPass) }
+
+    LaunchedEffect(settings.torrServerExternalUrl) { urlInput = settings.torrServerExternalUrl }
+    LaunchedEffect(settings.torrServerExternalUser) { userInput = settings.torrServerExternalUser }
+    LaunchedEffect(settings.torrServerExternalPass) { passInput = settings.torrServerExternalPass }
+
+    val endpointLabel = if (isExternal) {
+        settings.torrServerExternalUrl.ifBlank { "Адрес не указан" }
+    } else {
+        "127.0.0.1:${AppSettings.TORRSERVER_PORT}"
+    }
     val (dotColor, statusLabel) = when (state) {
-        is TorrServerState.Running -> VibesColors.Emerald to "Работает (${state.version})  ·  127.0.0.1:${AppSettings.TORRSERVER_PORT}"
-        is TorrServerState.Starting -> Color(0x99FFFFFF) to "Запускается…"
+        is TorrServerState.Running -> VibesColors.Emerald to (
+            if (isExternal) "Подключено (${state.version})  ·  $endpointLabel"
+            else "Работает (${state.version})  ·  $endpointLabel"
+            )
+        is TorrServerState.Starting -> Color(0x99FFFFFF) to (
+            if (isExternal) "Проверка подключения…" else "Запускается…"
+            )
         is TorrServerState.Error -> VibesColors.Danger to "Ошибка: ${state.message}"
-        is TorrServerState.Stopped -> Color(0x4DFFFFFF) to "Остановлен"
+        is TorrServerState.Stopped -> Color(0x4DFFFFFF) to (
+            if (isExternal) "Не подключён" else "Остановлен"
+            )
     }
 
-    SettingBlock("Статус встроенного TorrServer") {
+    SettingBlock(
+        title = "Режим работы",
+        subtitle = "Встроенный работает на ТВ, внешний — на NAS, ПК или роутере"
+    ) {
+        SegmentedControlRow(
+            options = TorrServerMode.entries.map { it to it.label },
+            selectedValue = settings.torrServerMode,
+            onSelect = { vm.setTorrServerMode(it) }
+        )
+    }
+
+    SectionDivider()
+
+    SettingBlock(
+        if (isExternal) "Статус внешнего TorrServer" else "Статус встроенного TorrServer"
+    ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -272,30 +338,82 @@ private fun TorrServerSection(
 
     SectionDivider()
 
-    SettingBlock("Кэш в ОЗУ", "Для TCL 65RM7L (3 ГБ ОЗУ) оптимально 96–128 МБ") {
-        SegmentedControlRow(
-            options = listOf(64, 96, 128, 192).map { it to "$it МБ" },
-            selectedValue = settings.torrServerCacheMb,
-            onSelect = { vm.setCacheMb(it) }
+    if (isExternal) {
+        SettingBlock(
+            title = "Адрес внешнего TorrServer",
+            subtitle = "Например: http://192.168.0.10:8090"
+        ) {
+            SettingsTextField(
+                value = urlInput,
+                onValueChange = { urlInput = it },
+                placeholder = "http://192.168.0.10:8090"
+            )
+        }
+
+        SectionDivider()
+
+        SettingBlock("Авторизация (Basic Auth)", "Оставьте пустым, если логин и пароль не требуются") {
+            SettingsTextField(
+                value = userInput,
+                onValueChange = { userInput = it },
+                placeholder = "Логин (необязательно)"
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            SettingsTextField(
+                value = passInput,
+                onValueChange = { passInput = it },
+                placeholder = "Пароль (необязательно)",
+                isPassword = true
+            )
+        }
+
+        SectionDivider()
+
+        val isChecking = state is TorrServerState.Starting
+        GlassActionButton(
+            text = if (isChecking) "Проверка подключения…" else "Сохранить и проверить",
+            primary = true,
+            onClick = {
+                if (!isChecking) {
+                    vm.saveAndTestExternalTorrServer(urlInput, userInput, passInput)
+                }
+            },
+            leadingContent = if (isChecking) {
+                { tint ->
+                    CircularProgressIndicator(
+                        color = tint,
+                        strokeWidth = 1.75.dp,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            } else null
+        )
+    } else {
+        SettingBlock("Кэш в ОЗУ", "Для TCL 65RM7L (3 ГБ ОЗУ) оптимально 96–128 МБ") {
+            SegmentedControlRow(
+                options = listOf(64, 96, 128, 192).map { it to "$it МБ" },
+                selectedValue = settings.torrServerCacheMb,
+                onSelect = { vm.setCacheMb(it) }
+            )
+        }
+
+        SectionDivider()
+
+        SettingBlock("Лимит подключений к пирам") {
+            SegmentedControlRow(
+                options = listOf(25, 40, 60).map { it to "$it" },
+                selectedValue = settings.torrServerConnectionsLimit,
+                onSelect = { vm.setConnectionsLimit(it) }
+            )
+        }
+
+        SectionDivider()
+
+        GlassActionButton(
+            text = "Перезапустить TorrServer",
+            onClick = { vm.restartTorrServer() }
         )
     }
-
-    SectionDivider()
-
-    SettingBlock("Лимит подключений к пирам") {
-        SegmentedControlRow(
-            options = listOf(25, 40, 60).map { it to "$it" },
-            selectedValue = settings.torrServerConnectionsLimit,
-            onSelect = { vm.setConnectionsLimit(it) }
-        )
-    }
-
-    SectionDivider()
-
-    GlassActionButton(
-        text = "Перезапустить TorrServer",
-        onClick = { vm.restartTorrServer() }
-    )
 }
 
 @Composable
@@ -564,8 +682,7 @@ private fun <T> SegmentedControlRow(
 ) {
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(VibesColors.SegmentedTrack)
+            .background(VibesColors.SegmentedTrack, RoundedCornerShape(10.dp))
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -588,16 +705,16 @@ private fun SegmentedOptionItem(label: String, selected: Boolean, onClick: () ->
         animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
         label = "segOptScale"
     )
-    // ZERO borders on segmented options — frosted white selection, pure ivory focus
-    val bg = when {
-        focused -> VibesColors.FocusBorder
-        selected -> Color(0x24FFFFFF)
-        else -> Color.Transparent
-    }
     val fg = when {
         focused -> VibesColors.Obsidian
         selected -> VibesColors.TextPrimary
         else -> Color(0x8AFFFFFF)
+    }
+    val optShape = RoundedCornerShape(8.dp)
+    val bg = when {
+        focused -> VibesColors.FocusBorder
+        selected -> Color(0x24FFFFFF)
+        else -> Color.Transparent
     }
 
     Box(
@@ -606,8 +723,7 @@ private fun SegmentedOptionItem(label: String, selected: Boolean, onClick: () ->
                 scaleX = scaleState.value
                 scaleY = scaleState.value
             }
-            .clip(RoundedCornerShape(8.dp))
-            .background(bg)
+            .background(bg, optShape)
             .onFocusChanged { focused = it.isFocused }
             .onKeyEvent { e ->
                 if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
@@ -639,7 +755,8 @@ private fun SegmentedOptionItem(label: String, selected: Boolean, onClick: () ->
 private fun SettingsTextField(
     value: String,
     onValueChange: (String) -> Unit,
-    placeholder: String
+    placeholder: String,
+    isPassword: Boolean = false
 ) {
     var boxFocused by remember { mutableStateOf(false) }
     var isEditing by remember { mutableStateOf(false) }
@@ -672,17 +789,22 @@ private fun SettingsTextField(
     }
 
     val highlighted = boxFocused || isEditing
+    val fieldShape = RoundedCornerShape(10.dp)
     val baseModifier = Modifier
         .fillMaxWidth()
-        .clip(RoundedCornerShape(10.dp))
-        .background(Color(0x10FFFFFF))
+        .background(Color(0x10FFFFFF), fieldShape)
         .then(
-            if (highlighted) Modifier.border(1.dp, Color(0xCCFFFFFF), RoundedCornerShape(10.dp))
+            if (highlighted) Modifier.border(1.dp, Color(0xCCFFFFFF), fieldShape)
             else Modifier
         )
         .padding(horizontal = 14.dp, vertical = 11.dp)
 
     if (!isEditing) {
+        val displayText = when {
+            value.isEmpty() -> placeholder
+            isPassword -> "•".repeat(value.length.coerceAtMost(16))
+            else -> value
+        }
         Box(
             modifier = baseModifier
                 .focusRequester(boxFocus)
@@ -709,7 +831,7 @@ private fun SettingsTextField(
                 }
         ) {
             Text(
-                text = value.ifEmpty { placeholder },
+                text = displayText,
                 color = if (value.isEmpty()) VibesColors.TextMuted else VibesColors.TextPrimary,
                 fontSize = 12.5.sp,
                 maxLines = 1,
@@ -725,6 +847,7 @@ private fun SettingsTextField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
+                visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
                 textStyle = TextStyle(
                     fontFamily = VibesFontFamily,
                     color = VibesColors.TextPrimary,

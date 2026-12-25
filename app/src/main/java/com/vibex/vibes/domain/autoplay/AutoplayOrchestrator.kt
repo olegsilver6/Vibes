@@ -9,10 +9,12 @@ import com.vibex.vibes.data.jacred.FfStream
 import com.vibex.vibes.data.jacred.JacRedClient
 import com.vibex.vibes.data.jacred.JacRedResult
 import com.vibex.vibes.data.settings.SettingsRepository
+import com.vibex.vibes.data.settings.TorrServerMode
 import com.vibex.vibes.data.tmdb.TmdbClient
 import com.vibex.vibes.data.tmdb.TmdbDetails
 import com.vibex.vibes.torrserver.TorrServerClient
 import com.vibex.vibes.torrserver.TorrServerManager
+import com.vibex.vibes.torrserver.TorrServerState
 import com.vibex.vibes.torrserver.TorrentFileStat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -120,7 +122,17 @@ class AutoplayOrchestrator(
         try {
             emit(LaunchState.StartingServer)
             if (!torrServerManager.ensureReady()) {
-                emit(LaunchState.FallbackManual("Не удалось запустить встроенный TorrServer", emptyList()))
+                val msg = if (torrServerManager.isExternalMode()) {
+                    val detail = (torrServerManager.state.value as? TorrServerState.Error)?.message
+                    if (!detail.isNullOrBlank()) {
+                        "Не удалось подключиться к внешнему TorrServer: $detail"
+                    } else {
+                        "Не удалось подключиться к внешнему TorrServer"
+                    }
+                } else {
+                    "Не удалось запустить встроенный TorrServer"
+                }
+                emit(LaunchState.FallbackManual(msg, emptyList()))
                 return@flow
             }
 
@@ -169,7 +181,7 @@ class AutoplayOrchestrator(
                     )
                     if (session != null) {
                         persistLaunchHistory(details, session)
-                        runCatching { torrServerClient.pruneOldTorrents(keepHash = session.torrentHash, maxKeep = 8) }
+                        pruneIfEmbedded(session.torrentHash)
                         emit(LaunchState.Ready(session))
                         return@flow
                     }
@@ -218,7 +230,9 @@ class AutoplayOrchestrator(
                     hdrAllowed = settings.hdrEnabled,
                     preferDetailsUrl = history?.lastTorrentDetails,
                     preferTitle = history?.lastTorrentTitle,
-                    skipKeys = skipKeys
+                    skipKeys = skipKeys,
+                    sizePreset = settings.torrentSizePreset,
+                    audioPreference = settings.audioPreference
                 )
             )
 
@@ -249,7 +263,7 @@ class AutoplayOrchestrator(
                 )
                 if (session != null) {
                     persistLaunchHistory(details, session)
-                    runCatching { torrServerClient.pruneOldTorrents(keepHash = session.torrentHash, maxKeep = 8) }
+                    pruneIfEmbedded(session.torrentHash)
                     emit(LaunchState.Ready(session))
                     return@flow
                 }
@@ -350,8 +364,14 @@ class AutoplayOrchestrator(
             playlist = playlist
         )
         persistLaunchHistory(details, session)
-        runCatching { torrServerClient.pruneOldTorrents(keepHash = session.torrentHash, maxKeep = 8) }
+        pruneIfEmbedded(session.torrentHash)
         emit(LaunchState.Ready(session))
+    }
+
+    private suspend fun pruneIfEmbedded(keepHash: String) {
+        if (settingsRepository.current().torrServerMode == TorrServerMode.EMBEDDED) {
+            runCatching { torrServerClient.pruneOldTorrents(keepHash = keepHash, maxKeep = 8) }
+        }
     }
 
     private suspend fun tryOpenSource(

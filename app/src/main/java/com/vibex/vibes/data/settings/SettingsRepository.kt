@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.vibex.vibes.torrserver.TorrServerClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -57,6 +58,41 @@ enum class CatalogFilterMode(val label: String) {
     }
 }
 
+enum class TorrServerMode(val label: String) {
+    EMBEDDED("Встроенный"),
+    EXTERNAL("Внешний");
+
+    companion object {
+        fun fromName(name: String?): TorrServerMode =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: EMBEDDED
+    }
+}
+
+enum class TorrentSizePreset(
+    val label: String,
+    val maxMovieGb: Double,
+    val maxBitrateMbps: Double
+) {
+    UNLIMITED("Максимум", Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY),
+    BALANCED("Оптимальный (до 25 ГБ)", 25.0, 26.0),
+    COMPACT("Компактный (до 10 ГБ)", 10.0, 12.0);
+
+    companion object {
+        fun fromName(name: String?): TorrentSizePreset =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: UNLIMITED
+    }
+}
+
+enum class AudioPreference(val label: String) {
+    RUSSIAN("Русская / Дубляж"),
+    ORIGINAL("Оригинал");
+
+    companion object {
+        fun fromName(name: String?): AudioPreference =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: RUSSIAN
+    }
+}
+
 data class AppSettings(
     val maxQuality: Int = 2160,
     val hdrEnabled: Boolean = true,
@@ -64,6 +100,12 @@ data class AppSettings(
     val subtitleColor: SubtitleColor = SubtitleColor.WHITE,
     val torrServerCacheMb: Int = 96,
     val torrServerConnectionsLimit: Int = 25,
+    val torrServerMode: TorrServerMode = TorrServerMode.EMBEDDED,
+    val torrServerExternalUrl: String = "",
+    val torrServerExternalUser: String = "",
+    val torrServerExternalPass: String = "",
+    val torrentSizePreset: TorrentSizePreset = TorrentSizePreset.UNLIMITED,
+    val audioPreference: AudioPreference = AudioPreference.RUSSIAN,
     val jacRedUrl: String = DEFAULT_JACRED_URL,
     val tmdbProxyUrl: String = "",
     val catalogFilterMode: CatalogFilterMode = CatalogFilterMode.STRICT,
@@ -84,6 +126,12 @@ class SettingsRepository(private val context: Context) {
         val SUBTITLE_COLOR = stringPreferencesKey("subtitle_color")
         val TS_CACHE_MB = intPreferencesKey("ts_cache_mb")
         val TS_CONNECTIONS_LIMIT = intPreferencesKey("ts_connections_limit")
+        val TS_MODE = stringPreferencesKey("ts_mode")
+        val TS_EXTERNAL_URL = stringPreferencesKey("ts_external_url")
+        val TS_EXTERNAL_USER = stringPreferencesKey("ts_external_user")
+        val TS_EXTERNAL_PASS = stringPreferencesKey("ts_external_pass")
+        val TORRENT_SIZE_PRESET = stringPreferencesKey("torrent_size_preset")
+        val AUDIO_PREFERENCE = stringPreferencesKey("audio_preference")
         val JACRED_URL = stringPreferencesKey("jacred_url")
         val TMDB_PROXY_URL = stringPreferencesKey("tmdb_proxy_url")
         val CATALOG_FILTER_MODE = stringPreferencesKey("catalog_filter_mode")
@@ -104,6 +152,12 @@ class SettingsRepository(private val context: Context) {
             subtitleColor = SubtitleColor.fromName(prefs[Keys.SUBTITLE_COLOR]),
             torrServerCacheMb = prefs[Keys.TS_CACHE_MB] ?: 96,
             torrServerConnectionsLimit = prefs[Keys.TS_CONNECTIONS_LIMIT] ?: 25,
+            torrServerMode = TorrServerMode.fromName(prefs[Keys.TS_MODE]),
+            torrServerExternalUrl = TorrServerClient.normalizeBaseUrl(prefs[Keys.TS_EXTERNAL_URL].orEmpty()),
+            torrServerExternalUser = prefs[Keys.TS_EXTERNAL_USER]?.trim().orEmpty(),
+            torrServerExternalPass = prefs[Keys.TS_EXTERNAL_PASS].orEmpty(),
+            torrentSizePreset = TorrentSizePreset.fromName(prefs[Keys.TORRENT_SIZE_PRESET]),
+            audioPreference = AudioPreference.fromName(prefs[Keys.AUDIO_PREFERENCE]),
             jacRedUrl = prefs[Keys.JACRED_URL]?.trim()?.trimEnd('/')
                 ?.takeIf { it.isNotEmpty() } ?: AppSettings.DEFAULT_JACRED_URL,
             tmdbProxyUrl = prefs[Keys.TMDB_PROXY_URL]?.trim()?.trimEnd('/') ?: "",
@@ -148,6 +202,36 @@ class SettingsRepository(private val context: Context) {
     suspend fun setTorrServerConnectionsLimit(limit: Int) {
         cachedSettings = current().copy(torrServerConnectionsLimit = limit)
         context.dataStore.edit { it[Keys.TS_CONNECTIONS_LIMIT] = limit }
+    }
+
+    suspend fun setTorrServerMode(mode: TorrServerMode) {
+        cachedSettings = current().copy(torrServerMode = mode)
+        context.dataStore.edit { it[Keys.TS_MODE] = mode.name }
+    }
+
+    suspend fun setTorrServerExternalConfig(url: String, user: String, pass: String) {
+        val normalizedUrl = TorrServerClient.normalizeBaseUrl(url)
+        val trimmedUser = user.trim()
+        cachedSettings = current().copy(
+            torrServerExternalUrl = normalizedUrl,
+            torrServerExternalUser = trimmedUser,
+            torrServerExternalPass = pass
+        )
+        context.dataStore.edit {
+            it[Keys.TS_EXTERNAL_URL] = normalizedUrl
+            it[Keys.TS_EXTERNAL_USER] = trimmedUser
+            it[Keys.TS_EXTERNAL_PASS] = pass
+        }
+    }
+
+    suspend fun setTorrentSizePreset(preset: TorrentSizePreset) {
+        cachedSettings = current().copy(torrentSizePreset = preset)
+        context.dataStore.edit { it[Keys.TORRENT_SIZE_PRESET] = preset.name }
+    }
+
+    suspend fun setAudioPreference(pref: AudioPreference) {
+        cachedSettings = current().copy(audioPreference = pref)
+        context.dataStore.edit { it[Keys.AUDIO_PREFERENCE] = pref.name }
     }
 
     suspend fun setJacRedUrl(url: String) {

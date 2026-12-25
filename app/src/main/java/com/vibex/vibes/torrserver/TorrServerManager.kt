@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import com.vibex.vibes.data.settings.AppSettings
 import com.vibex.vibes.data.settings.SettingsRepository
+import com.vibex.vibes.data.settings.TorrServerMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -15,6 +16,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicBoolean
 
 class TorrServerManager(
@@ -32,6 +36,64 @@ class TorrServerManager(
 
     private val isPlaying = AtomicBoolean(false)
     private var backgroundStopJob: Job? = null
+
+    @Volatile
+    private var currentMode: TorrServerMode = TorrServerMode.EMBEDDED
+
+    fun isExternalMode(): Boolean = currentMode == TorrServerMode.EXTERNAL
+
+    private fun formatConnectionError(err: Throwable): String = when (err) {
+        is UnknownHostException -> "Сервер не найден"
+        is ConnectException -> "Не удалось подключиться к серверу"
+        is SocketTimeoutException -> "Таймаут подключения"
+        else -> err.message?.takeIf { it.isNotBlank() } ?: "Ошибка подключения"
+    }
+
+    suspend fun syncWithSettings() {
+        val s = settingsRepository.current()
+        currentMode = s.torrServerMode
+        if (s.torrServerMode == TorrServerMode.EXTERNAL) {
+            client.configureExternal(
+                s.torrServerExternalUrl,
+                s.torrServerExternalUser,
+                s.torrServerExternalPass
+            )
+            stopService()
+            testExternalConnection()
+        } else {
+            client.configureEmbedded()
+            if (_state.value is TorrServerState.Running || _state.value is TorrServerState.Error) {
+                _state.value = TorrServerState.Stopped
+            }
+            startService()
+        }
+    }
+
+    suspend fun testExternalConnection(): Boolean {
+        val s = settingsRepository.current()
+        currentMode = TorrServerMode.EXTERNAL
+        client.configureExternal(
+            s.torrServerExternalUrl,
+            s.torrServerExternalUser,
+            s.torrServerExternalPass
+        )
+        if (client.currentBaseUrl().isBlank()) {
+            _state.value = TorrServerState.Error("Укажите адрес внешнего TorrServer")
+            return false
+        }
+        _state.value = TorrServerState.Starting
+        val result = client.echoDetailed()
+        return result.fold(
+            onSuccess = { version ->
+                _state.value = TorrServerState.Running(version)
+                true
+            },
+            onFailure = { err ->
+                _state.value = TorrServerState.Error(formatConnectionError(err))
+                false
+            }
+        )
+    }
 
     fun updateState(newState: TorrServerState) {
         _state.value = newState
@@ -51,6 +113,7 @@ class TorrServerManager(
     }
 
     fun startService() {
+        if (currentMode == TorrServerMode.EXTERNAL) return
         backgroundStopJob?.cancel()
         backgroundStopJob = null
         if (_state.value is TorrServerState.Running || _state.value is TorrServerState.Starting) return
@@ -76,18 +139,23 @@ class TorrServerManager(
 
     fun restartService() {
         scope.launch {
-            stopService()
-            delay(800)
-            startService()
+            if (currentMode == TorrServerMode.EXTERNAL) {
+                testExternalConnection()
+            } else {
+                stopService()
+                delay(800)
+                startService()
+            }
         }
     }
 
     fun onAppBackgrounded() {
+        if (currentMode == TorrServerMode.EXTERNAL) return
         if (isPlaying.get()) return
         backgroundStopJob?.cancel()
         backgroundStopJob = scope.launch {
             delay(60_000)
-            if (!isPlaying.get()) {
+            if (!isPlaying.get() && currentMode == TorrServerMode.EMBEDDED) {
                 stopService()
             }
         }
@@ -96,10 +164,23 @@ class TorrServerManager(
     fun onAppForegrounded() {
         backgroundStopJob?.cancel()
         backgroundStopJob = null
-        startService()
+        scope.launch {
+            syncWithSettings()
+        }
     }
 
     suspend fun ensureReady(timeoutMs: Long = 12_000L): Boolean {
+        val s = settingsRepository.current()
+        currentMode = s.torrServerMode
+        if (s.torrServerMode == TorrServerMode.EXTERNAL) {
+            client.configureExternal(
+                s.torrServerExternalUrl,
+                s.torrServerExternalUser,
+                s.torrServerExternalPass
+            )
+            return testExternalConnection()
+        }
+        client.configureEmbedded()
         if (_state.value is TorrServerState.Running) return true
         startService()
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -115,7 +196,7 @@ class TorrServerManager(
 
     suspend fun applySettings(cacheMb: Int, connectionsLimit: Int) {
         writeSettingsFile(ensureDataDir(), cacheMb, connectionsLimit)
-        if (_state.value is TorrServerState.Running) {
+        if (currentMode == TorrServerMode.EMBEDDED && _state.value is TorrServerState.Running) {
             client.updateSettings(cacheMb, connectionsLimit)
         }
     }

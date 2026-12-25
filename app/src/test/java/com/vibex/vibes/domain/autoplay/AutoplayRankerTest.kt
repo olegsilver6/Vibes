@@ -3,6 +3,8 @@ package com.vibex.vibes.domain.autoplay
 import com.vibex.vibes.data.jacred.FfStream
 import com.vibex.vibes.data.jacred.FfTags
 import com.vibex.vibes.data.jacred.JacRedResult
+import com.vibex.vibes.data.settings.AudioPreference
+import com.vibex.vibes.data.settings.TorrentSizePreset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -216,5 +218,103 @@ class AutoplayRankerTest {
             )
         )
         assertTrue(noneAllowed.isEmpty())
+    }
+
+    @Test
+    fun rank_sizePresetPrefersSmallerReleaseAndFallsBackWhenOnlyLargeExists() {
+        val ff4k = listOf(
+            FfStream(codecType = "video", codecName = "hevc", width = 3840),
+            FfStream(codecType = "audio", codecName = "eac3", tags = FfTags("rus", "Дубляж")),
+            FfStream(codecType = "audio", codecName = "eac3", tags = FfTags("eng", "Original")),
+            FfStream(codecType = "subtitle", codecName = "subrip", tags = FfTags("rus", "Full")),
+            FfStream(codecType = "subtitle", codecName = "subrip", tags = FfTags("eng", "Full"))
+        )
+        val ff1080 = ff4k.map { if (it.codecType == "video") it.copy(width = 1920) else it }
+        val remux65gb = JacRedResult(
+            title = "Movie 2024 2160p UHD BDRemux HDR10 HEVC | Dub, Eng",
+            magnetUri = "magnet:?xt=urn:btih:remux65",
+            seeders = 80,
+            sizeRaw = (65L * 1024 * 1024 * 1024).toDouble(),
+            ffprobe = ff4k
+        )
+        val compact8gb = JacRedResult(
+            title = "Movie 2024 1080p WEB-DL HEVC | Dub, Eng",
+            magnetUri = "magnet:?xt=urn:btih:compact8",
+            seeders = 25,
+            sizeRaw = (8L * 1024 * 1024 * 1024).toDouble(),
+            ffprobe = ff1080
+        )
+
+        val compactRanked = AutoplayRanker.rank(
+            results = listOf(remux65gb, compact8gb),
+            ctx = RankContext(
+                isSerial = false,
+                originalLanguage = "en",
+                runtimeMinutes = 120,
+                sizePreset = TorrentSizePreset.COMPACT
+            )
+        )
+        assertEquals("magnet:?xt=urn:btih:compact8", compactRanked.first().release.key)
+
+        val balancedRanked = AutoplayRanker.rank(
+            results = listOf(remux65gb, compact8gb),
+            ctx = RankContext(
+                isSerial = false,
+                originalLanguage = "en",
+                runtimeMinutes = 120,
+                sizePreset = TorrentSizePreset.BALANCED
+            )
+        )
+        assertEquals("magnet:?xt=urn:btih:compact8", balancedRanked.first().release.key)
+
+        val fallbackOnlyLarge = AutoplayRanker.rank(
+            results = listOf(remux65gb),
+            ctx = RankContext(
+                isSerial = false,
+                originalLanguage = "en",
+                runtimeMinutes = 120,
+                sizePreset = TorrentSizePreset.COMPACT
+            )
+        )
+        assertEquals(1, fallbackOnlyLarge.size)
+        assertEquals("magnet:?xt=urn:btih:remux65", fallbackOnlyLarge.first().release.key)
+    }
+
+    @Test
+    fun rank_originalAudioPreferencePrefersOriginalOverRussianOnly() {
+        val ffRusOnly = listOf(
+            FfStream(codecType = "video", codecName = "hevc", width = 1920),
+            FfStream(codecType = "audio", codecName = "eac3", tags = FfTags("rus", "Дубляж"))
+        )
+        val ffOrig = listOf(
+            FfStream(codecType = "video", codecName = "hevc", width = 1920),
+            FfStream(codecType = "audio", codecName = "eac3", tags = FfTags("eng", "Original")),
+            FfStream(codecType = "subtitle", codecName = "subrip", tags = FfTags("rus", "Full"))
+        )
+        val rusOnly = JacRedResult(
+            title = "Film 2024 1080p WEB-DL HEVC | Dub",
+            magnetUri = "magnet:?xt=urn:btih:rusonly",
+            seeders = 150,
+            sizeRaw = (7L * 1024 * 1024 * 1024).toDouble(),
+            ffprobe = ffRusOnly
+        )
+        val origOnly = JacRedResult(
+            title = "Film 2024 1080p WEB-DL HEVC | Eng, Sub",
+            magnetUri = "magnet:?xt=urn:btih:origonly",
+            seeders = 20,
+            sizeRaw = (7L * 1024 * 1024 * 1024).toDouble(),
+            ffprobe = ffOrig
+        )
+
+        val ranked = AutoplayRanker.rank(
+            results = listOf(rusOnly, origOnly),
+            ctx = RankContext(
+                isSerial = false,
+                originalLanguage = "en",
+                runtimeMinutes = 110,
+                audioPreference = AudioPreference.ORIGINAL
+            )
+        )
+        assertEquals("magnet:?xt=urn:btih:origonly", ranked.first().release.key)
     }
 }

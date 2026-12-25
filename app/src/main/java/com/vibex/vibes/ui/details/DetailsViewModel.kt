@@ -394,7 +394,17 @@ class DetailsViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
             if (!app.torrServerManager.ensureReady()) {
-                _uiState.update { it.copy(isLoadingFiles = false, pickerError = "TorrServer не запущен") }
+                val msg = if (app.torrServerManager.isExternalMode()) {
+                    val detail = (app.torrServerManager.state.value as? com.vibex.vibes.torrserver.TorrServerState.Error)?.message
+                    if (!detail.isNullOrBlank()) {
+                        "Внешний TorrServer недоступен: $detail"
+                    } else {
+                        "Внешний TorrServer недоступен"
+                    }
+                } else {
+                    "TorrServer не запущен"
+                }
+                _uiState.update { it.copy(isLoadingFiles = false, pickerError = msg) }
                 return@launch
             }
             val poster = tmdb.imageUrl(d.posterPath, "w342").orEmpty()

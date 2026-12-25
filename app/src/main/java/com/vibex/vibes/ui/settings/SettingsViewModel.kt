@@ -5,9 +5,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vibex.vibes.VibesApp
 import com.vibex.vibes.data.settings.AppSettings
+import com.vibex.vibes.data.settings.AudioPreference
 import com.vibex.vibes.data.settings.CatalogFilterMode
 import com.vibex.vibes.data.settings.SubtitleColor
 import com.vibex.vibes.data.settings.SubtitleSize
+import com.vibex.vibes.data.settings.TorrServerMode
+import com.vibex.vibes.data.settings.TorrentSizePreset
 import com.vibex.vibes.data.update.UpdateReleaseInfo
 import com.vibex.vibes.data.update.UpdateState
 import com.vibex.vibes.torrserver.TorrServerState
@@ -34,6 +37,28 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setHdrEnabled(enabled: Boolean) {
         viewModelScope.launch { repo.setHdrEnabled(enabled) }
+    }
+
+    fun setTorrentSizePreset(preset: TorrentSizePreset) {
+        viewModelScope.launch { repo.setTorrentSizePreset(preset) }
+    }
+
+    fun setAudioPreference(pref: AudioPreference) {
+        viewModelScope.launch { repo.setAudioPreference(pref) }
+    }
+
+    fun setTorrServerMode(mode: TorrServerMode) {
+        viewModelScope.launch {
+            repo.setTorrServerMode(mode)
+            tsManager.syncWithSettings()
+        }
+    }
+
+    fun saveAndTestExternalTorrServer(url: String, user: String, pass: String) {
+        viewModelScope.launch {
+            repo.setTorrServerExternalConfig(url, user, pass)
+            tsManager.testExternalConnection()
+        }
     }
 
     fun setSubtitleSize(size: SubtitleSize) {

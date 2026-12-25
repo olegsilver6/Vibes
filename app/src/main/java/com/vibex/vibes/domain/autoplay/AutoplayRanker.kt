@@ -1,6 +1,8 @@
 package com.vibex.vibes.domain.autoplay
 
 import com.vibex.vibes.data.jacred.JacRedResult
+import com.vibex.vibes.data.settings.AudioPreference
+import com.vibex.vibes.data.settings.TorrentSizePreset
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
@@ -55,7 +57,9 @@ data class RankContext(
     val hdrAllowed: Boolean = true,
     val preferDetailsUrl: String? = null,
     val preferTitle: String? = null,
-    val skipKeys: Set<String> = emptySet()
+    val skipKeys: Set<String> = emptySet(),
+    val sizePreset: TorrentSizePreset = TorrentSizePreset.UNLIMITED,
+    val audioPreference: AudioPreference = AudioPreference.RUSSIAN
 )
 
 private data class Tier(
@@ -67,7 +71,7 @@ private data class Tier(
 )
 
 private enum class SubsReq { NONE, ANY, BOTH }
-private enum class AudioReq { RUS, RUS_ORIG, DUB_ORIG }
+private enum class AudioReq { RUS, RUS_ORIG, DUB_ORIG, ORIG }
 
 /**
  * Faithful Kotlin port of VibeXFilms' vibex_autoplay.js ranking and torrent analysis logic.
@@ -411,22 +415,42 @@ object AutoplayRanker {
 
         if (russian) {
             add(SubsReq.NONE, AudioReq.RUS, "")
+        } else if (ctx.audioPreference == AudioPreference.ORIGINAL) {
+            add(SubsReq.ANY, AudioReq.ORIG, "")
+            add(SubsReq.NONE, AudioReq.ORIG, "Не нашлось раздачи с субтитрами")
         } else {
             add(SubsReq.BOTH, audio, "")
             add(SubsReq.ANY, audio, "Не нашлось раздачи с русскими и английскими субтитрами")
             if (!ctx.isSerial) add(SubsReq.ANY, AudioReq.RUS_ORIG, "Не нашлось раздачи с дубляжом")
         }
 
+        val looseAudio = if (!russian && ctx.audioPreference == AudioPreference.ORIGINAL) {
+            AudioReq.ORIG
+        } else {
+            AudioReq.RUS
+        }
         tiers.add(
             Tier(
                 qualities = listOf(2160, 1080, 720).filter { it <= ctx.maxQuality },
                 subs = SubsReq.NONE,
-                audio = AudioReq.RUS,
+                audio = looseAudio,
                 note = "Подходящих раздач мало, выбрана лучшая из доступных",
                 loose = true
             )
         )
         return tiers
+    }
+
+    private fun exceedsSizePreset(r: AnalyzedRelease, ctx: RankContext): Boolean {
+        if (ctx.sizePreset == TorrentSizePreset.UNLIMITED) return false
+        return if (!ctx.isSerial && r.size > 0L) {
+            (r.size.toDouble() / 1_073_741_824.0) > ctx.sizePreset.maxMovieGb
+        } else if (ctx.isSerial) {
+            val mbps = bitrateMbps(r, ctx)
+            mbps > 0.0 && mbps > ctx.sizePreset.maxBitrateMbps
+        } else {
+            false
+        }
     }
 
     private fun passes(r: AnalyzedRelease, tier: Tier, ctx: RankContext): Boolean {
@@ -451,6 +475,7 @@ object AutoplayRanker {
             AudioReq.DUB_ORIG -> if (!(r.isDub && r.rusAudioCount > 0 && hasOriginal(r, ctx))) return false
             AudioReq.RUS_ORIG -> if (!(r.rusAudioCount > 0 && hasOriginal(r, ctx))) return false
             AudioReq.RUS -> if (r.rusAudioCount <= 0) return false
+            AudioReq.ORIG -> if (!hasOriginal(r, ctx)) return false
         }
 
         when (tier.subs) {
@@ -458,6 +483,8 @@ object AutoplayRanker {
             SubsReq.ANY -> if (!anyTextSubs(r)) return false
             SubsReq.NONE -> Unit
         }
+
+        if (!tier.loose && exceedsSizePreset(r, ctx)) return false
 
         // Only guard against absurdly low bitrates; never cap high-bitrate 4K BDRemux!
         val band = BITRATE_BANDS[r.resolution] ?: BITRATE_BANDS[1080]!!
@@ -481,7 +508,7 @@ object AutoplayRanker {
             720 -> 4.0
             else -> 0.0
         }
-        if (r.resolution == 2160 && isRemux) {
+        if (r.resolution == 2160 && isRemux && ctx.sizePreset == TorrentSizePreset.UNLIMITED) {
             value += when {
                 r.seeds >= 10 -> 6.0
                 r.seeds >= 5 -> 0.0
@@ -489,9 +516,16 @@ object AutoplayRanker {
             }
         }
 
-        if (r.rusAudioCount > 0) value += 8.0
-        if (r.isDub) value += 5.0
-        if (hasOriginal(r, ctx)) value += 3.0
+        if (exceedsSizePreset(r, ctx)) value -= 30.0
+
+        if (ctx.audioPreference == AudioPreference.ORIGINAL) {
+            if (hasOriginal(r, ctx)) value += 14.0
+            if (r.rusAudioCount > 0) value += 2.0
+        } else {
+            if (r.rusAudioCount > 0) value += 8.0
+            if (r.isDub) value += 5.0
+            if (hasOriginal(r, ctx)) value += 3.0
+        }
         if (anyTextSubs(r)) value += 3.0
         if (!r.hasFfprobe) value -= 2.0
         if (r.isHdr && !ctx.hdrAllowed) value -= HDR_PENALTY
@@ -559,7 +593,13 @@ object AutoplayRanker {
                             CoverageResult.NO -> 0
                         }
                     }
-                        .thenByDescending { if (it.rusAudioCount > 0) 1 else 0 }
+                        .thenByDescending {
+                            if (ctx.audioPreference == AudioPreference.ORIGINAL) {
+                                if (hasOriginal(it, ctx)) 1 else 0
+                            } else {
+                                if (it.rusAudioCount > 0) 1 else 0
+                            }
+                        }
                         .thenByDescending { it.score }
                 )
             for (r in fallback) {

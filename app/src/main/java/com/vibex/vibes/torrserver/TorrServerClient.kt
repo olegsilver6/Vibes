@@ -9,6 +9,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okhttp3.Credentials
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -23,18 +25,33 @@ class TorrServerClient(
         coerceInputValues = true
     }
 ) {
-    private val baseUrl: String = "http://127.0.0.1:$port"
+    private data class EndpointConfig(
+        val baseUrl: String,
+        val authHeader: String?
+    )
+
+    @Volatile
+    private var config = EndpointConfig("http://127.0.0.1:$port", null)
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(10, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            val req = chain.request()
+            val auth = authHeaderForUrl(req.url.toString())
+            if (auth != null && req.header("Authorization") == null) {
+                chain.proceed(req.newBuilder().header("Authorization", auth).build())
+            } else {
+                chain.proceed(req)
+            }
+        }
         .build()
 
     private val fastClient = client.newBuilder()
-        .connectTimeout(2, TimeUnit.SECONDS)
-        .readTimeout(3, TimeUnit.SECONDS)
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
         .build()
 
     private val preloadClient = client.newBuilder()
@@ -42,18 +59,65 @@ class TorrServerClient(
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
-    suspend fun echo(): String? = withContext(Dispatchers.IO) {
-        runCatching {
-            val req = Request.Builder().url("$baseUrl/echo").get().build()
-            fastClient.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string()?.trim().orEmpty() else null
-            }
-        }.getOrNull()
+    fun configureEmbedded() {
+        config = EndpointConfig("http://127.0.0.1:$port", null)
     }
 
-    suspend fun shutdown(): Boolean = withContext(Dispatchers.IO) {
+    fun configureExternal(rawUrl: String, username: String = "", password: String = "") {
+        val normalized = normalizeBaseUrl(rawUrl)
+        val auth = if (username.isNotBlank() || password.isNotBlank()) {
+            Credentials.basic(username, password, Charsets.UTF_8)
+        } else {
+            null
+        }
+        config = EndpointConfig(normalized, auth)
+    }
+
+    fun currentBaseUrl(): String = config.baseUrl
+
+    fun authHeaderForUrl(url: String): String? {
+        val cfg = config
+        val auth = cfg.authHeader ?: return null
+        val baseParsed = cfg.baseUrl.toHttpUrlOrNull() ?: return null
+        val targetParsed = url.toHttpUrlOrNull() ?: return null
+        return if (
+            baseParsed.scheme.equals(targetParsed.scheme, ignoreCase = true) &&
+            baseParsed.host.equals(targetParsed.host, ignoreCase = true) &&
+            baseParsed.port == targetParsed.port
+        ) {
+            auth
+        } else {
+            null
+        }
+    }
+
+    suspend fun echoDetailed(): Result<String> = withContext(Dispatchers.IO) {
+        val base = config.baseUrl
+        if (base.isBlank()) {
+            return@withContext Result.failure(IllegalStateException("Не указан адрес TorrServer"))
+        }
         runCatching {
-            val req = Request.Builder().url("$baseUrl/shutdown").get().build()
+            val req = Request.Builder().url("$base/echo").get().build()
+            fastClient.newCall(req).execute().use { resp ->
+                when {
+                    resp.code == 401 || resp.code == 403 ->
+                        error("Ошибка авторизации (HTTP ${resp.code}): проверьте логин и пароль")
+                    !resp.isSuccessful ->
+                        error("Сервер ответил HTTP ${resp.code}")
+                    else ->
+                        resp.body?.string()?.trim()?.ifEmpty { "OK" } ?: "OK"
+                }
+            }
+        }
+    }
+
+    suspend fun echo(): String? = echoDetailed().getOrNull()
+
+    suspend fun shutdown(): Boolean = withContext(Dispatchers.IO) {
+        val base = config.baseUrl
+        if (base.isBlank()) return@withContext false
+        runCatching {
+            val req = Request.Builder().url("$base/shutdown").get().build()
             fastClient.newCall(req).execute().use { it.isSuccessful }
         }.getOrDefault(false)
     }
@@ -65,6 +129,8 @@ class TorrServerClient(
         category: String = "movie",
         saveToDb: Boolean = true
     ): TorrentStatus? = withContext(Dispatchers.IO) {
+        val base = config.baseUrl
+        if (base.isBlank()) return@withContext null
         val body = buildJsonObject {
             put("action", "add")
             put("link", link)
@@ -76,7 +142,7 @@ class TorrServerClient(
 
         runCatching {
             val req = Request.Builder()
-                .url("$baseUrl/torrents")
+                .url("$base/torrents")
                 .post(body.toRequestBody(jsonMediaType))
                 .build()
             client.newCall(req).execute().use { resp ->
@@ -93,6 +159,8 @@ class TorrServerClient(
     }
 
     suspend fun getTorrent(hash: String): TorrentStatus? = withContext(Dispatchers.IO) {
+        val base = config.baseUrl
+        if (base.isBlank()) return@withContext null
         val body = buildJsonObject {
             put("action", "get")
             put("hash", hash)
@@ -100,7 +168,7 @@ class TorrServerClient(
 
         runCatching {
             val req = Request.Builder()
-                .url("$baseUrl/torrents")
+                .url("$base/torrents")
                 .post(body.toRequestBody(jsonMediaType))
                 .build()
             fastClient.newCall(req).execute().use { resp ->
@@ -117,14 +185,15 @@ class TorrServerClient(
     }
 
     suspend fun dropTorrent(hash: String) = withContext(Dispatchers.IO) {
-        if (hash.isBlank()) return@withContext
+        val base = config.baseUrl
+        if (base.isBlank() || hash.isBlank()) return@withContext
         val body = buildJsonObject {
             put("action", "drop")
             put("hash", hash)
         }.toString()
         runCatching {
             val req = Request.Builder()
-                .url("$baseUrl/torrents")
+                .url("$base/torrents")
                 .post(body.toRequestBody(jsonMediaType))
                 .build()
             fastClient.newCall(req).execute().close()
@@ -132,14 +201,15 @@ class TorrServerClient(
     }
 
     suspend fun removeTorrent(hash: String) = withContext(Dispatchers.IO) {
-        if (hash.isBlank()) return@withContext
+        val base = config.baseUrl
+        if (base.isBlank() || hash.isBlank()) return@withContext
         val body = buildJsonObject {
             put("action", "rem")
             put("hash", hash)
         }.toString()
         runCatching {
             val req = Request.Builder()
-                .url("$baseUrl/torrents")
+                .url("$base/torrents")
                 .post(body.toRequestBody(jsonMediaType))
                 .build()
             fastClient.newCall(req).execute().close()
@@ -147,12 +217,14 @@ class TorrServerClient(
     }
 
     suspend fun listTorrents(): List<TorrentStatus> = withContext(Dispatchers.IO) {
+        val base = config.baseUrl
+        if (base.isBlank()) return@withContext emptyList()
         val body = buildJsonObject {
             put("action", "list")
         }.toString()
         runCatching {
             val req = Request.Builder()
-                .url("$baseUrl/torrents")
+                .url("$base/torrents")
                 .post(body.toRequestBody(jsonMediaType))
                 .build()
             fastClient.newCall(req).execute().use { resp ->
@@ -184,10 +256,12 @@ class TorrServerClient(
 
     suspend fun updateSettings(cacheMb: Int, connectionsLimit: Int): Boolean =
         withContext(Dispatchers.IO) {
+            val base = config.baseUrl
+            if (base.isBlank()) return@withContext false
             runCatching {
                 val getBody = buildJsonObject { put("action", "get") }.toString()
                 val getReq = Request.Builder()
-                    .url("$baseUrl/settings")
+                    .url("$base/settings")
                     .post(getBody.toRequestBody(jsonMediaType))
                     .build()
                 val currentObj = client.newCall(getReq).execute().use { resp ->
@@ -217,7 +291,7 @@ class TorrServerClient(
                     put("sets", updated)
                 }.toString()
                 val setReq = Request.Builder()
-                    .url("$baseUrl/settings")
+                    .url("$base/settings")
                     .post(setBody.toRequestBody(jsonMediaType))
                     .build()
                 client.newCall(setReq).execute().use { it.isSuccessful }
@@ -255,15 +329,25 @@ class TorrServerClient(
     }
 
     fun preloadUrl(path: String, hash: String, fileId: Int): String =
-        "$baseUrl/stream/${encodedName(path)}?link=$hash&index=$fileId&preload"
+        "${config.baseUrl}/stream/${encodedName(path)}?link=$hash&index=$fileId&preload"
 
     fun statUrl(path: String, hash: String, fileId: Int): String =
-        "$baseUrl/stream/${encodedName(path)}?link=$hash&index=$fileId&stat"
+        "${config.baseUrl}/stream/${encodedName(path)}?link=$hash&index=$fileId&stat"
 
     fun playUrl(path: String, hash: String, fileId: Int): String =
-        "$baseUrl/stream/${encodedName(path)}?link=$hash&index=$fileId&play"
+        "${config.baseUrl}/stream/${encodedName(path)}?link=$hash&index=$fileId&play"
 
     companion object {
         private const val TAG = "TorrServerClient"
+
+        fun normalizeBaseUrl(raw: String): String {
+            val trimmed = raw.trim().trimEnd('/')
+            if (trimmed.isEmpty()) return ""
+            return when {
+                trimmed.startsWith("https://", ignoreCase = true) -> "https://" + trimmed.substring(8)
+                trimmed.startsWith("http://", ignoreCase = true) -> "http://" + trimmed.substring(7)
+                else -> "http://$trimmed"
+            }
+        }
     }
 }

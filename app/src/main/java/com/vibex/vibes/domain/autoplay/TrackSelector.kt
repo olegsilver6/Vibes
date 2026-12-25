@@ -75,10 +75,19 @@ object TrackSelector {
         }
     }
 
-    fun pickAudioIndex(candidates: List<MediaTrackCandidate>, pref: TrackPreference): Int {
+    fun pickAudioIndex(
+        candidates: List<MediaTrackCandidate>,
+        pref: TrackPreference,
+        preferOriginalAudio: Boolean = false
+    ): Int {
         if (candidates.isEmpty()) return -1
         val hasSavedPref = !pref.audioLang.isNullOrBlank() || !pref.audioVoice.isNullOrBlank()
         if (!hasSavedPref) {
+            if (preferOriginalAudio) {
+                val orig = candidates.indexOfFirst { it.lang.isNotEmpty() && it.lang != "rus" }
+                if (orig >= 0) return orig
+                return 0
+            }
             // Default: Russian dub, otherwise any Russian track, otherwise first track
             val rusDub = candidates.indexOfFirst { it.lang == "rus" && RE_DUB.containsMatchIn(it.label) }
             if (rusDub >= 0) return rusDub
