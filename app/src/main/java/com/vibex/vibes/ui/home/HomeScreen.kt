@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
@@ -70,6 +71,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,8 +84,20 @@ import coil.request.SuccessResult
 import com.vibex.vibes.data.tmdb.TmdbClient
 import com.vibex.vibes.ui.components.ContinueWatchingCard
 import com.vibex.vibes.ui.components.GlassActionButton
+import com.vibex.vibes.ui.components.GlassSurfaceTint
+import com.vibex.vibes.ui.components.LocalBackdropBlurSource
+import com.vibex.vibes.ui.components.backdropBlurSource
+import com.vibex.vibes.ui.components.flatBlurGlass
+import com.vibex.vibes.ui.components.rememberBackdropBlurSource
 import com.vibex.vibes.ui.components.LocalIsScrolling
 import com.vibex.vibes.ui.components.PosterMediaCard
+import com.vibex.vibes.ui.components.SHARED_BACKDROP_HEIGHT
+import com.vibex.vibes.ui.components.SHARED_BACKDROP_H_COLORS
+import com.vibex.vibes.ui.components.SHARED_BACKDROP_H_STOPS
+import com.vibex.vibes.ui.components.SHARED_BACKDROP_V_COLORS
+import com.vibex.vibes.ui.components.SHARED_BACKDROP_V_STOPS
+import com.vibex.vibes.ui.components.SHARED_BACKDROP_WIDTH
+import com.vibex.vibes.ui.components.SharedBackdropCache
 import com.vibex.vibes.ui.components.bakeVignettedBackdrop
 import com.vibex.vibes.ui.components.rememberHorizontalBringIntoViewSpec
 import com.vibex.vibes.ui.components.rememberImdbTitleRating
@@ -93,17 +107,13 @@ import com.vibex.vibes.ui.theme.VibesColors
 import com.vibex.vibes.ui.theme.opticalButtonText
 import com.vibex.vibes.ui.util.FormatUtils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val GenreChipShape = RoundedCornerShape(50)
-
-private val HERO_H_COLORS = intArrayOf(0xFF000000.toInt(), 0xD6000000.toInt(), 0x28000000, 0x38000000)
-private val HERO_H_STOPS = floatArrayOf(0f, 0.40f, 0.80f, 1f)
-private val HERO_V_COLORS = intArrayOf(0x88000000.toInt(), 0x00000000, 0xC8000000.toInt(), 0xFF000000.toInt())
-private val HERO_V_STOPS = floatArrayOf(0f, 0.38f, 0.76f, 1f)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -178,17 +188,50 @@ fun HomeScreen(
         }
     }
 
+    val heroBlurSource = rememberBackdropBlurSource()
     Box(
         modifier = Modifier
             .fillMaxSize()
     ) {
-        HeroBackdropLayer(
-            heroStateFlow = vm.heroState,
-            imageUrl = { p, sz -> vm.imageUrl(p, sz) },
-            isScrolling = { listState.isScrollInProgress }
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .backdropBlurSource(heroBlurSource)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val scrollFraction = if (listState.firstVisibleItemIndex > 0) {
+                            1f
+                        } else {
+                            (listState.firstVisibleItemScrollOffset.toFloat() / 240f).coerceIn(0f, 1f)
+                        }
+                        alpha = 1f - scrollFraction * 0.52f
+                    }
+            ) {
+                HeroBackdropLayer(
+                    heroStateFlow = vm.heroState,
+                    imageUrl = { p, sz -> vm.imageUrl(p, sz) },
+                    isScrolling = { listState.isScrollInProgress }
+                )
+            }
+        }
 
         if (catalog.isLoading && catalog.rows.isEmpty()) {
+            var showSlowHint by remember(mode) { mutableStateOf(false) }
+            LaunchedEffect(catalog.isLoading, mode) {
+                showSlowHint = false
+                if (catalog.isLoading) {
+                    delay(5500)
+                    showSlowHint = true
+                }
+            }
+            val progressFraction = if (catalog.loadingTotal > 0) {
+                (catalog.loadingDone.toFloat() / catalog.loadingTotal).coerceIn(0.12f, 1f)
+            } else {
+                0.12f
+            }
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -200,10 +243,33 @@ fun HomeScreen(
                         modifier = Modifier.size(26.dp)
                     )
                     Text(
-                        text = "Загрузка каталога…",
+                        text = catalog.loadingStatus.ifBlank { "Загрузка каталога…" },
                         color = VibesColors.TextSecondary,
                         fontSize = 12.5.sp
                     )
+                    Box(
+                        modifier = Modifier
+                            .width(180.dp)
+                            .height(2.5.dp)
+                            .background(Color(0x26FFFFFF), GenreChipShape)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(progressFraction)
+                                .background(Color(0xB3FFFFFF), GenreChipShape)
+                        )
+                    }
+                    if (showSlowHint) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "TMDB отвечает медленно — при необходимости можно указать прокси в Настройках → Каталог и сеть",
+                            color = Color(0x73FFFFFF),
+                            fontSize = 11.5.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.widthIn(max = 420.dp)
+                        )
+                    }
                 }
             }
             return@Box
@@ -271,6 +337,7 @@ fun HomeScreen(
             } else false
         }
         CompositionLocalProvider(
+            LocalBackdropBlurSource provides heroBlurSource,
             LocalBringIntoViewSpec provides verticalSpec,
             LocalIsScrolling provides { listState.isScrollInProgress }
         ) {
@@ -494,12 +561,19 @@ private fun HeroBackdropLayer(
     isScrolling: () -> Boolean = { false }
 ) {
     val heroState by heroStateFlow.collectAsState()
+    val mediaKey = heroState.item?.mediaKey
     val targetUrl = imageUrl(heroState.item?.backdropPath, "w1280")?.takeIf { it.isNotBlank() }
     val ctx = LocalContext.current
 
+    val initialCached = remember {
+        val k = heroStateFlow.value.item?.mediaKey
+        val u = imageUrl(heroStateFlow.value.item?.backdropPath, "w1280")?.takeIf { it.isNotBlank() }
+        (if (u != null) SharedBackdropCache.getForUrl(u) else null)
+            ?: (if (k != null) SharedBackdropCache.getForMedia(k) else null)
+    }
     var previousBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-    var currentBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-    var displayedUrl by remember { mutableStateOf<String?>(null) }
+    var currentBitmap by remember { mutableStateOf<ImageBitmap?>(initialCached?.bitmap) }
+    var displayedUrl by remember { mutableStateOf<String?>(initialCached?.url) }
     val fadeAlpha = remember { Animatable(1f) }
 
     DisposableEffect(Unit) {
@@ -510,8 +584,16 @@ private fun HeroBackdropLayer(
         }
     }
 
-    LaunchedEffect(targetUrl) {
+    LaunchedEffect(targetUrl, mediaKey) {
         if (targetUrl == null || targetUrl == displayedUrl) return@LaunchedEffect
+        val cached = SharedBackdropCache.getForUrl(targetUrl)
+        if (cached != null) {
+            currentBitmap = cached.bitmap
+            displayedUrl = cached.url
+            previousBitmap = null
+            fadeAlpha.snapTo(1f)
+            return@LaunchedEffect
+        }
         if (isScrolling()) {
             snapshotFlow(isScrolling).first { !it }
         }
@@ -529,13 +611,16 @@ private fun HeroBackdropLayer(
             val nextBitmap = withContext(Dispatchers.Default) {
                 bakeVignettedBackdrop(
                     src = srcBitmap,
-                    outW = 1280,
-                    outH = 518,
-                    hColors = HERO_H_COLORS,
-                    hStops = HERO_H_STOPS,
-                    vColors = HERO_V_COLORS,
-                    vStops = HERO_V_STOPS
+                    outW = SHARED_BACKDROP_WIDTH,
+                    outH = SHARED_BACKDROP_HEIGHT,
+                    hColors = SHARED_BACKDROP_H_COLORS,
+                    hStops = SHARED_BACKDROP_H_STOPS,
+                    vColors = SHARED_BACKDROP_V_COLORS,
+                    vStops = SHARED_BACKDROP_V_STOPS
                 )
+            }
+            if (mediaKey != null) {
+                SharedBackdropCache.put(mediaKey, targetUrl, nextBitmap)
             }
             if (isScrolling()) {
                 snapshotFlow(isScrolling).first { !it }
@@ -557,7 +642,7 @@ private fun HeroBackdropLayer(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .fillMaxHeight(0.72f)
+            .fillMaxHeight(0.86f)
     ) {
         val prev = previousBitmap
         val curr = currentBitmap
@@ -716,15 +801,20 @@ private fun GenreChip(
         animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
         label = "genreScale"
     )
-    val bg = when {
-        focused -> VibesColors.FocusBorder
-        selected -> Color(0x28FFFFFF)
-        else -> Color(0x14FFFFFF)
-    }
     val fg = when {
         focused -> VibesColors.Obsidian
         selected -> VibesColors.TextPrimary
         else -> Color(0xADFFFFFF)
+    }
+    val surfaceModifier = if (focused) {
+        Modifier.background(VibesColors.FocusBorder, GenreChipShape)
+    } else {
+        Modifier.flatBlurGlass(
+            shape = GenreChipShape,
+            tint = if (selected) Color(0x38FFFFFF) else GlassSurfaceTint,
+            fallbackTint = if (selected) Color(0x28FFFFFF) else Color(0x14FFFFFF),
+            blurRadius = 18.dp
+        )
     }
 
     Box(
@@ -733,7 +823,7 @@ private fun GenreChip(
                 scaleX = scaleState.value
                 scaleY = scaleState.value
             }
-            .background(bg, GenreChipShape)
+            .then(surfaceModifier)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused()

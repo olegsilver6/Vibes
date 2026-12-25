@@ -69,18 +69,14 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -121,13 +117,28 @@ import com.vibex.vibes.domain.autoplay.PlaybackCompletion
 import com.vibex.vibes.domain.autoplay.PlaybackSession
 import com.vibex.vibes.ui.components.CardScaleSpec
 import com.vibex.vibes.ui.components.CardShape
+import com.vibex.vibes.ui.components.FaceCenterCropTransformation
 import com.vibex.vibes.ui.components.GlassActionButton
+import com.vibex.vibes.ui.components.GlassSurfaceTint
+import com.vibex.vibes.ui.components.LocalBackdropBlurSource
+import com.vibex.vibes.ui.components.RegisterModalBackdropBlur
+import com.vibex.vibes.ui.components.backdropBlurSource
+import com.vibex.vibes.ui.components.flatBlurGlass
+import com.vibex.vibes.ui.components.modalDialogScrimColor
+import com.vibex.vibes.ui.components.rememberBackdropBlurSource
 import com.vibex.vibes.ui.components.ImdbRatingBadge
 import com.vibex.vibes.ui.components.LaunchOverlay
 import com.vibex.vibes.ui.components.LocalIsScrolling
 import com.vibex.vibes.ui.components.PillShape
 import com.vibex.vibes.ui.components.PlaceholderPainter
 import com.vibex.vibes.ui.components.PosterMediaCard
+import com.vibex.vibes.ui.components.SHARED_BACKDROP_HEIGHT
+import com.vibex.vibes.ui.components.SHARED_BACKDROP_H_COLORS
+import com.vibex.vibes.ui.components.SHARED_BACKDROP_H_STOPS
+import com.vibex.vibes.ui.components.SHARED_BACKDROP_V_COLORS
+import com.vibex.vibes.ui.components.SHARED_BACKDROP_V_STOPS
+import com.vibex.vibes.ui.components.SHARED_BACKDROP_WIDTH
+import com.vibex.vibes.ui.components.SharedBackdropCache
 import com.vibex.vibes.ui.components.bakeVignettedBackdrop
 import com.vibex.vibes.ui.components.rememberHorizontalBringIntoViewSpec
 import com.vibex.vibes.ui.components.rememberImdbTitleRating
@@ -141,10 +152,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val DETAILS_H_COLORS = intArrayOf(0xF5000000.toInt(), 0xCC000000.toInt(), 0x47000000, 0x66000000)
-private val DETAILS_H_STOPS = floatArrayOf(0f, 0.46f, 0.90f, 1f)
-private val DETAILS_V_COLORS = intArrayOf(0x66000000, 0x28000000, 0xE0000000.toInt(), 0xFF000000.toInt())
-private val DETAILS_V_STOPS = floatArrayOf(0f, 0.36f, 0.72f, 1f)
 private val SeasonTabScaleSpec = tween<Float>(durationMillis = 100, easing = FastOutSlowInEasing)
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -234,7 +241,33 @@ fun DetailsScreen(
                 } else false
             }
     ) {
+        val normalizedType = if (mediaType == "tv") "tv" else "movie"
+        val mediaKey = "$normalizedType:$tmdbId"
         val d = state.details
+        val detailsBlurSource = rememberBackdropBlurSource()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .backdropBlurSource(detailsBlurSource)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val scrollFraction = if (listState.firstVisibleItemIndex > 0) {
+                            1f
+                        } else {
+                            (listState.firstVisibleItemScrollOffset.toFloat() / 240f).coerceIn(0f, 1f)
+                        }
+                        alpha = 1f - scrollFraction * 0.52f
+                    }
+            ) {
+                DetailsBackdropLayer(
+                    mediaKey = mediaKey,
+                    backdropUrl = d?.backdropPath?.let { vm.imageUrl(it, "w1280") }
+                )
+            }
+        }
         if (state.isLoading || d == null) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (state.error != null) {
@@ -269,8 +302,6 @@ fun DetailsScreen(
                 if (d.genres.isNotEmpty()) add(d.genres.take(3).joinToString(", ") { it.name })
             }.joinToString("  ·  ")
         }
-
-        DetailsBackdropLayer(backdropUrl = vm.imageUrl(d.backdropPath, "w1280"))
 
         val seasons = remember(d) {
             if (d.isTv) d.seasons.filter { it.seasonNumber > 0 && it.episodeCount > 0 }.sortedBy { it.seasonNumber }
@@ -334,6 +365,7 @@ fun DetailsScreen(
         )
         val horizontalSpec = rememberHorizontalBringIntoViewSpec(48.dp)
         CompositionLocalProvider(
+            LocalBackdropBlurSource provides detailsBlurSource,
             LocalBringIntoViewSpec provides verticalSpec,
             LocalIsScrolling provides { listState.isScrollInProgress }
         ) {
@@ -490,13 +522,20 @@ fun DetailsScreen(
                                                 placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter
                                             )
                                         ) {
+                                            val pillSurface = if (overviewFocused) {
+                                                Modifier.background(VibesColors.FocusBorder, PillShape)
+                                            } else {
+                                                Modifier.flatBlurGlass(
+                                                    shape = PillShape,
+                                                    tint = GlassSurfaceTint,
+                                                    fallbackTint = Color(0x2EFFFFFF),
+                                                    blurRadius = 14.dp
+                                                )
+                                            }
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxSize()
-                                                    .background(
-                                                        if (overviewFocused) VibesColors.FocusBorder else Color(0x2EFFFFFF),
-                                                        PillShape
-                                                    ),
+                                                    .then(pillSurface),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Text(
@@ -516,28 +555,20 @@ fun DetailsScreen(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .drawBehind {
+                                        .then(
                                             if (hasOverflow && overviewFocused) {
-                                                val padX = 10.dp.toPx()
-                                                val padY = 6.dp.toPx()
-                                                val radius = CornerRadius(10.dp.toPx())
-                                                val topLeft = Offset(-padX, -padY)
-                                                val rectSize = Size(size.width + padX * 2f, size.height + padY * 2f)
-                                                drawRoundRect(
-                                                    color = Color(0x1CFFFFFF),
-                                                    topLeft = topLeft,
-                                                    size = rectSize,
-                                                    cornerRadius = radius
+                                                Modifier.flatBlurGlass(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    tint = Color(0x552E3444),
+                                                    fallbackTint = Color(0x552E3444),
+                                                    blurRadius = 22.dp,
+                                                    outsetX = 12.dp,
+                                                    outsetY = 8.dp
                                                 )
-                                                drawRoundRect(
-                                                    color = Color(0xCCFFFFFF),
-                                                    topLeft = topLeft,
-                                                    size = rectSize,
-                                                    cornerRadius = radius,
-                                                    style = Stroke(width = 1.dp.toPx())
-                                                )
+                                            } else {
+                                                Modifier
                                             }
-                                        }
+                                        )
                                         .then(
                                             if (hasOverflow) {
                                                 Modifier
@@ -930,6 +961,8 @@ private fun OverviewDialog(
     val textScroll = rememberScrollState()
     val scope = rememberCoroutineScope()
 
+    RegisterModalBackdropBlur()
+
     LaunchedEffect(Unit) {
         runCatching { closeFocus.requestFocus() }
     }
@@ -941,7 +974,7 @@ private fun OverviewDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0x99000000))
+                .background(modalDialogScrimColor())
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -977,7 +1010,7 @@ private fun OverviewDialog(
                     .widthIn(max = 680.dp)
                     .heightIn(max = 520.dp)
                     .padding(horizontal = 32.dp)
-                    .background(Color(0xA6121212), RoundedCornerShape(18.dp))
+                    .background(GlassSurfaceTint, RoundedCornerShape(20.dp))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -1030,17 +1063,29 @@ private fun OverviewDialog(
 }
 
 @Composable
-private fun DetailsBackdropLayer(backdropUrl: String?) {
+private fun DetailsBackdropLayer(
+    mediaKey: String,
+    backdropUrl: String?
+) {
     val ctx = LocalContext.current
-    var bakedBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    val initialCached = remember(mediaKey) { SharedBackdropCache.getForMedia(mediaKey) }
+    var bakedBitmap by remember(mediaKey) { mutableStateOf<ImageBitmap?>(initialCached?.bitmap) }
+    var displayedUrl by remember(mediaKey) { mutableStateOf<String?>(initialCached?.url) }
 
-    DisposableEffect(Unit) {
-        onDispose { bakedBitmap = null }
+    DisposableEffect(mediaKey) {
+        onDispose {
+            bakedBitmap = null
+            displayedUrl = null
+        }
     }
 
-    LaunchedEffect(backdropUrl) {
-        if (backdropUrl.isNullOrBlank()) {
-            bakedBitmap = null
+    LaunchedEffect(mediaKey, backdropUrl) {
+        if (backdropUrl.isNullOrBlank()) return@LaunchedEffect
+        if (backdropUrl == displayedUrl && bakedBitmap != null) return@LaunchedEffect
+        val cached = SharedBackdropCache.getForUrl(backdropUrl)
+        if (cached != null) {
+            bakedBitmap = cached.bitmap
+            displayedUrl = cached.url
             return@LaunchedEffect
         }
         val req = ImageRequest.Builder(ctx)
@@ -1053,17 +1098,20 @@ private fun DetailsBackdropLayer(backdropUrl: String?) {
         val result = ctx.imageLoader.execute(req)
         if (result is SuccessResult) {
             val srcBitmap = (result.drawable as? BitmapDrawable)?.bitmap ?: return@LaunchedEffect
-            bakedBitmap = withContext(Dispatchers.Default) {
+            val baked = withContext(Dispatchers.Default) {
                 bakeVignettedBackdrop(
                     src = srcBitmap,
-                    outW = 1280,
-                    outH = 619,
-                    hColors = DETAILS_H_COLORS,
-                    hStops = DETAILS_H_STOPS,
-                    vColors = DETAILS_V_COLORS,
-                    vStops = DETAILS_V_STOPS
+                    outW = SHARED_BACKDROP_WIDTH,
+                    outH = SHARED_BACKDROP_HEIGHT,
+                    hColors = SHARED_BACKDROP_H_COLORS,
+                    hStops = SHARED_BACKDROP_H_STOPS,
+                    vColors = SHARED_BACKDROP_V_COLORS,
+                    vStops = SHARED_BACKDROP_V_STOPS
                 )
             }
+            SharedBackdropCache.put(mediaKey, backdropUrl, baked)
+            bakedBitmap = baked
+            displayedUrl = backdropUrl
         }
     }
 
@@ -1097,15 +1145,20 @@ private fun SeasonTab(
             activeScale.animateTo(if (focused) 1.03f else 1f, animationSpec = SeasonTabScaleSpec)
         }
     }
-    val bg = when {
-        focused -> VibesColors.FocusBorder
-        selected -> Color(0x28FFFFFF)
-        else -> Color(0x12FFFFFF)
-    }
     val fg = when {
         focused -> VibesColors.Obsidian
         selected -> VibesColors.TextPrimary
         else -> Color(0xA6FFFFFF)
+    }
+    val surfaceModifier = if (focused) {
+        Modifier.background(VibesColors.FocusBorder, PillShape)
+    } else {
+        Modifier.flatBlurGlass(
+            shape = PillShape,
+            tint = if (selected) Color(0x38FFFFFF) else GlassSurfaceTint,
+            fallbackTint = if (selected) Color(0x28FFFFFF) else Color(0x14FFFFFF),
+            blurRadius = 18.dp
+        )
     }
 
     Box(
@@ -1115,7 +1168,7 @@ private fun SeasonTab(
                 scaleX = s
                 scaleY = s
             }
-            .background(bg, PillShape)
+            .then(surfaceModifier)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) {
@@ -1307,9 +1360,10 @@ private fun CastMemberCard(
         photoUrl?.takeIf { it.isNotBlank() }?.let { url ->
             ImageRequest.Builder(context)
                 .data(url)
-                .size(185, 278)
+                .size(184, 276)
                 .bitmapConfig(Bitmap.Config.RGB_565)
-                .allowHardware(true)
+                .allowHardware(false)
+                .transformations(FaceCenterCropTransformation)
                 .crossfade(false)
                 .build()
         }
