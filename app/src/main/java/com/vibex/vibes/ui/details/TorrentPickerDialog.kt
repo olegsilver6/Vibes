@@ -21,7 +21,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -53,10 +56,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import com.vibex.vibes.data.jacred.JacRedResult
-import com.vibex.vibes.domain.autoplay.AutoplayRanker
 import com.vibex.vibes.domain.autoplay.EpisodeFileMatcher
 import com.vibex.vibes.torrserver.TorrentFileStat
 import com.vibex.vibes.ui.components.GlassActionButton
+import com.vibex.vibes.ui.components.GlassSurfaceTint
+import com.vibex.vibes.ui.components.PillShape
+import com.vibex.vibes.ui.components.RegisterModalBackdropBlur
+import com.vibex.vibes.ui.components.modalDialogScrimColor
 import com.vibex.vibes.ui.theme.VibesColors
 import com.vibex.vibes.ui.theme.opticalButtonText
 import com.vibex.vibes.ui.util.FormatUtils
@@ -84,18 +90,48 @@ fun TorrentPickerDialog(
     onDismiss: () -> Unit
 ) {
     val firstRowFocus = remember { FocusRequester() }
-    LaunchedEffect(isLoading, isLoadingFiles, selectedTorrent, results.size, files.size) {
+    val torrentListState = rememberLazyListState()
+    val allEntries = remember(results) { TorrentPickerFilter.prepare(results) }
+    val availableQualities = remember(allEntries) { TorrentPickerFilter.availableQualities(allEntries) }
+    val showHdrToggle = remember(allEntries) { TorrentPickerFilter.hasHdrMix(allEntries) }
+    val availableAudioFilters = remember(allEntries) { TorrentPickerFilter.availableAudioFilters(allEntries) }
+
+    var sortMode by remember(results) { mutableStateOf(TorrentSortMode.BEST) }
+    var qualityFilter by remember(results) { mutableStateOf(TorrentQualityFilter.ALL) }
+    var hdrOnly by remember(results) { mutableStateOf(false) }
+    var audioFilter by remember(results) { mutableStateOf(TorrentAudioFilter.ALL) }
+
+    val filteredEntries = remember(allEntries, sortMode, qualityFilter, hdrOnly, audioFilter) {
+        TorrentPickerFilter.apply(
+            entries = allEntries,
+            sortMode = sortMode,
+            qualityFilter = qualityFilter,
+            hdrOnly = hdrOnly,
+            audioFilter = audioFilter
+        )
+    }
+    val hasActiveFilters = qualityFilter != TorrentQualityFilter.ALL ||
+        hdrOnly ||
+        audioFilter != TorrentAudioFilter.ALL
+
+    LaunchedEffect(sortMode, qualityFilter, hdrOnly, audioFilter) {
+        torrentListState.scrollToItem(0)
+    }
+
+    LaunchedEffect(isLoading, isLoadingFiles, selectedTorrent, allEntries.size, files.size) {
         if (!isLoading && !isLoadingFiles) {
             val hasItems = if (selectedTorrent != null) {
                 EpisodeFileMatcher.videoFiles(files).isNotEmpty()
             } else {
-                results.isNotEmpty()
+                allEntries.isNotEmpty()
             }
             if (hasItems) {
                 runCatching { firstRowFocus.requestFocus() }
             }
         }
     }
+
+    RegisterModalBackdropBlur()
 
     Dialog(
         onDismissRequest = {
@@ -106,15 +142,14 @@ fun TorrentPickerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xD9000000)),
+                .background(modalDialogScrimColor()),
             contentAlignment = Alignment.Center
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth(0.82f)
                     .fillMaxHeight(0.84f)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xF50A0A0A))
+                    .background(GlassSurfaceTint, RoundedCornerShape(20.dp))
                     .padding(horizontal = 30.dp, vertical = 26.dp)
             ) {
                 Row(
@@ -123,12 +158,30 @@ fun TorrentPickerDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = if (selectedTorrent == null) "Выбор раздачи" else "Выбор файла",
-                            color = VibesColors.TextPrimary,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Medium
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = if (selectedTorrent == null) "Выбор раздачи" else "Выбор файла",
+                                color = VibesColors.TextPrimary,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            if (selectedTorrent == null && !isLoading && allEntries.isNotEmpty()) {
+                                val countLabel = if (filteredEntries.size == allEntries.size) {
+                                    "${allEntries.size} раздач"
+                                } else {
+                                    "${filteredEntries.size} из ${allEntries.size}"
+                                }
+                                Text(
+                                    text = countLabel,
+                                    color = VibesColors.TextSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Normal
+                                )
+                            }
+                        }
                         Text(
                             text = selectedTorrent?.title ?: title,
                             color = VibesColors.TextSecondary,
@@ -144,9 +197,69 @@ fun TorrentPickerDialog(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
-                HorizontalDivider(thickness = 0.5.dp, color = VibesColors.GlassBorder)
                 Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(thickness = 0.5.dp, color = VibesColors.GlassBorder)
+                if (selectedTorrent == null && !isLoading && allEntries.size > 1) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        item(key = "sort") {
+                            PickerFilterChip(
+                                label = "Сортировка: ${sortMode.label}",
+                                active = sortMode != TorrentSortMode.BEST,
+                                onClick = { sortMode = sortMode.next() }
+                            )
+                        }
+                        if (availableQualities.size > 2) {
+                            items(availableQualities, key = { "q_${it.name}" }) { q ->
+                                PickerFilterChip(
+                                    label = q.label,
+                                    active = qualityFilter == q,
+                                    onClick = { qualityFilter = q }
+                                )
+                            }
+                        }
+                        if (showHdrToggle) {
+                            item(key = "hdr") {
+                                PickerFilterChip(
+                                    label = "HDR / DV",
+                                    active = hdrOnly,
+                                    onClick = { hdrOnly = !hdrOnly }
+                                )
+                            }
+                        }
+                        if (availableAudioFilters.size > 1) {
+                            item(key = "audio") {
+                                PickerFilterChip(
+                                    label = "Озвучка: ${audioFilter.label}",
+                                    active = audioFilter != TorrentAudioFilter.ALL,
+                                    onClick = {
+                                        val idx = availableAudioFilters.indexOf(audioFilter).coerceAtLeast(0)
+                                        audioFilter = availableAudioFilters[(idx + 1) % availableAudioFilters.size]
+                                    }
+                                )
+                            }
+                        }
+                        if (hasActiveFilters) {
+                            item(key = "reset") {
+                                PickerFilterChip(
+                                    label = "Сбросить",
+                                    active = false,
+                                    onClick = {
+                                        qualityFilter = TorrentQualityFilter.ALL
+                                        hdrOnly = false
+                                        audioFilter = TorrentAudioFilter.ALL
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                } else {
+                    Spacer(modifier = Modifier.height(14.dp))
+                }
 
                 when {
                     isLoading || isLoadingFiles -> {
@@ -193,7 +306,7 @@ fun TorrentPickerDialog(
                         }
                     }
 
-                    results.isEmpty() -> {
+                    allEntries.isEmpty() -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
                                 text = errorMessage ?: "Раздачи не найдены",
@@ -203,14 +316,26 @@ fun TorrentPickerDialog(
                         }
                     }
 
+                    filteredEntries.isEmpty() -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Нет раздач по выбранным фильтрам",
+                                color = VibesColors.TextSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+
                     else -> {
                         LazyColumn(
+                            state = torrentListState,
                             contentPadding = PaddingValues(vertical = 4.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            itemsIndexed(results, key = { _, it -> it.uniqueKey }) { idx, item ->
-                                val analyzed = remember(item) { AutoplayRanker.analyze(item) }
-                                val badges = remember(analyzed) {
+                            itemsIndexed(filteredEntries, key = { _, it -> it.item.uniqueKey }) { idx, entry ->
+                                val item = entry.item
+                                val analyzed = entry.analyzed
+                                val badges = remember(entry) {
                                     buildList {
                                         when {
                                             analyzed.resolution >= 2160 -> add(
@@ -250,10 +375,7 @@ fun TorrentPickerDialog(
                                                 )
                                             )
                                         }
-                                        val isDvTitle = analyzed.isDvOnly ||
-                                            Regex("""dolby\s*vision|\bdovi\b|\bdv\b""", RegexOption.IGNORE_CASE)
-                                                .containsMatchIn(item.title)
-                                        if (isDvTitle) {
+                                        if (entry.hasDv) {
                                             add(
                                                 QualityBadgeSpec(
                                                     label = "DV",
@@ -298,6 +420,69 @@ fun TorrentPickerDialog(
 }
 
 @Composable
+private fun PickerFilterChip(
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    var centerDownReceived by remember { mutableStateOf(false) }
+    val fg = when {
+        focused -> VibesColors.Obsidian
+        active -> VibesColors.TextPrimary
+        else -> Color(0xBFFFFFFF)
+    }
+    val bg = when {
+        focused -> VibesColors.FocusBorder
+        active -> Color(0x33FFFFFF)
+        else -> Color(0x18FFFFFF)
+    }
+    Box(
+        modifier = Modifier
+            .background(bg, PillShape)
+            .onFocusChanged {
+                focused = it.isFocused
+                if (!it.isFocused) centerDownReceived = false
+            }
+            .onKeyEvent { e ->
+                val isCenter = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+                if (!isCenter) return@onKeyEvent false
+                when (e.type) {
+                    KeyEventType.KeyDown -> {
+                        if (e.nativeKeyEvent.repeatCount == 0) centerDownReceived = true
+                        true
+                    }
+                    KeyEventType.KeyUp -> {
+                        val fire = centerDownReceived
+                        centerDownReceived = false
+                        if (fire) onClick()
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .focusable()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 13.dp, vertical = 6.5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 11.5.sp,
+            fontWeight = if (active || focused) FontWeight.Medium else FontWeight.Normal,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.opticalButtonText()
+        )
+    }
+}
+
+@Composable
 private fun PickerRowCard(
     title: String,
     subtitle: String,
@@ -325,8 +510,7 @@ private fun PickerRowCard(
                 scaleX = scaleState.value
                 scaleY = scaleState.value
             }
-            .clip(RoundedCornerShape(10.dp))
-            .background(bg)
+            .background(bg, RoundedCornerShape(10.dp))
             .onFocusChanged {
                 focused = it.isFocused
                 if (!it.isFocused) centerDownReceived = false
