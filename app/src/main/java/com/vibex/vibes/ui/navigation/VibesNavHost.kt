@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -15,6 +16,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -22,6 +25,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -29,8 +33,14 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.vibex.vibes.VibesApp
+import com.vibex.vibes.ui.components.BackdropBlurController
+import com.vibex.vibes.ui.components.LocalBackdropBlurController
+import com.vibex.vibes.ui.components.LocalBackdropBlurSource
 import com.vibex.vibes.ui.components.TopNavBar
 import com.vibex.vibes.ui.components.TopTab
+import com.vibex.vibes.ui.components.backdropBlurSource
+import com.vibex.vibes.ui.components.rememberBackdropBlurSource
+import com.vibex.vibes.ui.components.supportsNativeBackdropBlur
 import com.vibex.vibes.ui.details.DetailsScreen
 import com.vibex.vibes.ui.home.HomeScreen
 import com.vibex.vibes.ui.library.LibraryMode
@@ -129,9 +139,19 @@ fun VibesNavHost() {
         }
     }
 
+    val blurController = remember { BackdropBlurController() }
+    val navBlurSource = rememberBackdropBlurSource()
+    val blurRootModifier = if (supportsNativeBackdropBlur() && blurController.activeCount > 0) {
+        Modifier.blur(radius = 18.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+    } else {
+        Modifier
+    }
+
+    CompositionLocalProvider(LocalBackdropBlurController provides blurController) {
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .then(blurRootModifier)
             .background(VibesColors.Obsidian)
             .onPreviewKeyEvent { event ->
                 if (selectedTab != null && selectedTab != TopTab.HOME &&
@@ -144,6 +164,11 @@ fun VibesNavHost() {
                 } else false
             }
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .backdropBlurSource(navBlurSource)
+        ) {
         NavHost(
             navController = navController,
             startDestination = Routes.HOME,
@@ -286,23 +311,27 @@ fun VibesNavHost() {
                 }
             }
         }
+        }
 
         if (route != null && route != Routes.PLAYER) {
-            TopNavBar(
-                selectedTab = selectedTab,
-                navFocusRequester = navFocusRequester,
-                contentFocusRequester = contentFocusRequester,
-                onMoveDown = { backStack?.id?.let { moveDownCallbacks[it]?.invoke() } == true },
-                onSelectTab = navigateToTab,
-                updateBannerFlow = app.appUpdateManager.bannerRelease,
-                onUpdateBannerFocusChanged = { app.appUpdateManager.setBannerFocused(it) },
-                onClickUpdateBanner = { release ->
-                    pendingSettingsSection = 3
-                    navigateToTab(TopTab.SETTINGS)
-                    app.appUpdateManager.downloadAndInstall(release)
-                }
-            )
+            CompositionLocalProvider(LocalBackdropBlurSource provides navBlurSource) {
+                TopNavBar(
+                    selectedTab = selectedTab,
+                    navFocusRequester = navFocusRequester,
+                    contentFocusRequester = contentFocusRequester,
+                    onMoveDown = { backStack?.id?.let { moveDownCallbacks[it]?.invoke() } == true },
+                    onSelectTab = navigateToTab,
+                    updateBannerFlow = app.appUpdateManager.bannerRelease,
+                    onUpdateBannerFocusChanged = { app.appUpdateManager.setBannerFocused(it) },
+                    onClickUpdateBanner = { release ->
+                        pendingSettingsSection = 3
+                        navigateToTab(TopTab.SETTINGS)
+                        app.appUpdateManager.downloadAndInstall(release)
+                    }
+                )
+            }
         }
+    }
     }
 
     // Placed after NavHost so secondary tabs always return cleanly to Home

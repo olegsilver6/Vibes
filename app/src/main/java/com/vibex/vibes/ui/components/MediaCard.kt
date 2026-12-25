@@ -92,6 +92,34 @@ private val VerticalScrollAnimationSpec: AnimationSpec<Float> = spring(
     stiffness = 280f
 )
 
+internal const val SHARED_BACKDROP_WIDTH = 1280
+internal const val SHARED_BACKDROP_HEIGHT = 619
+internal val SHARED_BACKDROP_H_COLORS = intArrayOf(0xFF000000.toInt(), 0xD6000000.toInt(), 0x28000000, 0x38000000)
+internal val SHARED_BACKDROP_H_STOPS = floatArrayOf(0f, 0.40f, 0.80f, 1f)
+internal val SHARED_BACKDROP_V_COLORS = intArrayOf(0x88000000.toInt(), 0x00000000, 0xC8000000.toInt(), 0xFF000000.toInt())
+internal val SHARED_BACKDROP_V_STOPS = floatArrayOf(0f, 0.38f, 0.76f, 1f)
+
+internal data class CachedBackdrop(
+    val mediaKey: String,
+    val url: String,
+    val bitmap: androidx.compose.ui.graphics.ImageBitmap
+)
+
+internal object SharedBackdropCache {
+    @Volatile
+    private var current: CachedBackdrop? = null
+
+    fun put(mediaKey: String, url: String, bitmap: androidx.compose.ui.graphics.ImageBitmap) {
+        current = CachedBackdrop(mediaKey, url, bitmap)
+    }
+
+    fun getForMedia(mediaKey: String): CachedBackdrop? =
+        current?.takeIf { it.mediaKey == mediaKey }
+
+    fun getForUrl(url: String): CachedBackdrop? =
+        current?.takeIf { it.url == url }
+}
+
 internal fun bakeVignettedBackdrop(
     src: android.graphics.Bitmap,
     outW: Int,
@@ -615,11 +643,15 @@ fun GlassActionButton(
         animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
         label = "btnScale"
     )
-    // ZERO borders on any button — airy frosted glass & pure bright white focus
-    val bgColor = when {
-        focused -> Color(0xFFFFFFFF)
-        primary -> Color(0xA6E0E0E0)
-        else -> Color(0x1CFFFFFF)
+    val surfaceModifier = when {
+        focused -> Modifier.background(Color(0xFFFFFFFF), PillShape)
+        primary -> Modifier.background(Color(0xA6E0E0E0), PillShape)
+        else -> Modifier.flatBlurGlass(
+            shape = PillShape,
+            tint = GlassSurfaceTint,
+            fallbackTint = Color(0x1CFFFFFF),
+            blurRadius = 20.dp
+        )
     }
     val fgColor = when {
         focused || primary -> VibesColors.Obsidian
@@ -634,7 +666,7 @@ fun GlassActionButton(
                 scaleX = scaleState.value
                 scaleY = scaleState.value
             }
-            .background(bgColor, PillShape)
+            .then(surfaceModifier)
             .onFocusChanged {
                 focused = it.isFocused
                 if (!it.isFocused) {

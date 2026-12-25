@@ -45,6 +45,8 @@ fun LaunchOverlay(
 ) {
     if (state is LaunchState.Idle || state is LaunchState.Ready) return
 
+    RegisterModalBackdropBlur()
+
     val cancelFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         runCatching { cancelFocus.requestFocus() }
@@ -57,14 +59,13 @@ fun LaunchOverlay(
         Box(
             modifier = modifier
                 .fillMaxSize()
-                .background(Color(0xD9000000)),
+                .background(modalDialogScrimColor()),
             contentAlignment = Alignment.Center
         ) {
             Column(
                 modifier = Modifier
                     .width(460.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xF50A0A0A))
+                    .background(GlassSurfaceTint, RoundedCornerShape(20.dp))
                     .padding(horizontal = 32.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)

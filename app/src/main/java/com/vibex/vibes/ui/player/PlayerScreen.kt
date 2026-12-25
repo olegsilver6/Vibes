@@ -112,6 +112,8 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import com.vibex.vibes.VibesApp
+import com.vibex.vibes.data.settings.AudioPreference
 import com.vibex.vibes.data.settings.SubtitleColor
 import com.vibex.vibes.data.settings.SubtitleSize
 import com.vibex.vibes.data.skip.SkipSegment
@@ -124,6 +126,8 @@ import com.vibex.vibes.domain.autoplay.MediaTrackCandidate
 import com.vibex.vibes.domain.autoplay.PlaybackSession
 import com.vibex.vibes.domain.autoplay.TrackSelector
 import com.vibex.vibes.ui.components.GlassActionButton
+import com.vibex.vibes.ui.components.GlassDrawerTint
+import com.vibex.vibes.ui.components.GlassSurfaceTint
 import com.vibex.vibes.ui.theme.VibesColors
 import com.vibex.vibes.ui.theme.opticalButtonText
 import com.vibex.vibes.ui.util.FormatUtils
@@ -205,11 +209,21 @@ fun PlayerScreen(
     }
 
     val exoPlayer = remember {
+        val torrServerClient = (context.applicationContext as VibesApp).torrServerClient
         val okHttp = OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val auth = torrServerClient.authHeaderForUrl(req.url.toString())
+                if (auth != null && req.header("Authorization") == null) {
+                    chain.proceed(req.newBuilder().header("Authorization", auth).build())
+                } else {
+                    chain.proceed(req)
+                }
+            }
             .build()
         val dsFactory = OkHttpDataSource.Factory(okHttp)
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
@@ -285,7 +299,11 @@ fun PlayerScreen(
         autoTracksAppliedForFile = fileKey
         val supportedAudio = parsedAudio.filter { it.supported }.ifEmpty { parsedAudio }
         val pref = vm.savedPref.value
-        val pickedLocalIdx = TrackSelector.pickAudioIndex(supportedAudio.map { it.candidate }, pref)
+        val pickedLocalIdx = TrackSelector.pickAudioIndex(
+            candidates = supportedAudio.map { it.candidate },
+            pref = pref,
+            preferOriginalAudio = vm.settings.value.audioPreference == AudioPreference.ORIGINAL
+        )
         val audioEntry = supportedAudio.getOrNull(pickedLocalIdx)
         val subIdx = TrackSelector.pickSubtitleIndex(parsedSubs.map { it.candidate }, pref)
 
@@ -903,8 +921,7 @@ fun PlayerScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(Color(0xCC000000))
+                    .background(Color(0x8814171F), RoundedCornerShape(50))
                     .padding(horizontal = 22.dp, vertical = 9.dp)
             ) {
                 Text(
@@ -1036,7 +1053,7 @@ fun PlayerScreen(
                 modifier = Modifier
                     .width(380.dp)
                     .fillMaxHeight()
-                    .background(Color(0xF20A0A0A))
+                    .background(GlassDrawerTint)
                     .padding(horizontal = 26.dp, vertical = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -1200,8 +1217,7 @@ private fun BufferingBadgeOverlay(
         )
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(Color(0xBF000000))
+                .background(Color(0x8814171F), RoundedCornerShape(50))
                 .padding(horizontal = 16.dp, vertical = 6.dp)
         ) {
             Text(
@@ -1224,8 +1240,7 @@ private fun PlayerCornerPill(
 ) {
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(Color(0x4D000000))
+            .background(GlassSurfaceTint, RoundedCornerShape(50))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -1647,14 +1662,14 @@ private fun OsdIconCircle(
         animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
         label = "osdCircleScale"
     )
+    val fg = when {
+        focused -> VibesColors.Obsidian
+        else -> Color(0xE6FFFFFF)
+    }
     val bg = when {
         focused -> VibesColors.FocusBorder
         primary -> Color(0x2EFFFFFF)
         else -> Color(0x1CFFFFFF)
-    }
-    val fg = when {
-        focused -> VibesColors.Obsidian
-        else -> Color(0xE6FFFFFF)
     }
 
     Box(
@@ -1665,8 +1680,7 @@ private fun OsdIconCircle(
                 scaleX = scaleState.value
                 scaleY = scaleState.value
             }
-            .clip(CircleShape)
-            .background(bg)
+            .background(bg, CircleShape)
             .onFocusChanged { focused = it.isFocused }
             .onPreviewKeyEvent { e ->
                 if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
@@ -1710,15 +1724,15 @@ private fun OsdPill(
         animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
         label = "osdPillScale"
     )
-    // Borderless frosted pills
+    val fg = when {
+        focused -> VibesColors.Obsidian
+        else -> Color(0xE6FFFFFF)
+    }
+    val pillShape = RoundedCornerShape(50)
     val bg = when {
         focused -> VibesColors.FocusBorder
         primary -> Color(0x2EFFFFFF)
         else -> Color(0x1CFFFFFF)
-    }
-    val fg = when {
-        focused -> VibesColors.Obsidian
-        else -> Color(0xE6FFFFFF)
     }
 
     Row(
@@ -1729,8 +1743,7 @@ private fun OsdPill(
                 scaleX = scaleState.value
                 scaleY = scaleState.value
             }
-            .clip(RoundedCornerShape(50))
-            .background(bg)
+            .background(bg, pillShape)
             .onFocusChanged {
                 focused = it.isFocused
                 if (!it.isFocused) {
@@ -1828,13 +1841,13 @@ private fun DrawerRow(
                 scaleX = scaleState.value
                 scaleY = scaleState.value
             }
-            .clip(RoundedCornerShape(10.dp))
             .background(
                 when {
                     focused -> VibesColors.FocusBorder
                     selected -> Color(0x24FFFFFF)
                     else -> Color(0x0FFFFFFF)
-                }
+                },
+                RoundedCornerShape(10.dp)
             )
             .onFocusChanged { focused = it.isFocused }
             .onPreviewKeyEvent { e ->
@@ -1894,13 +1907,13 @@ private fun MiniChip(
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
             .background(
                 when {
                     focused -> VibesColors.FocusBorder
                     selected -> Color(0x28FFFFFF)
                     else -> Color(0x12FFFFFF)
-                }
+                },
+                RoundedCornerShape(50)
             )
             .onFocusChanged { focused = it.isFocused }
             .onPreviewKeyEvent { e ->

@@ -101,7 +101,9 @@ fun TopNavBar(
             .fillMaxWidth()
             .drawWithCache {
                 val brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xF7000000), Color(0xB8000000), Color.Transparent)
+                    0f to Color(0xFA000000),
+                    0.55f to Color(0xCC000000),
+                    1f to Color.Transparent
                 )
                 onDrawBehind {
                     drawRect(brush)
@@ -166,7 +168,12 @@ fun TopNavBar(
 
                 Row(
                     modifier = Modifier
-                        .background(Color(0x12FFFFFF), NavPillShape)
+                        .flatBlurGlass(
+                            shape = NavPillShape,
+                            tint = GlassSurfaceTint,
+                            fallbackTint = Color(0x18FFFFFF),
+                            blurRadius = 22.dp
+                        )
                         .padding(horizontal = 4.dp, vertical = 3.dp),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -231,9 +238,17 @@ private fun UpdateAvailablePill(
             animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
             label = "updateBannerScale"
         )
-        val bgColor = if (focused) VibesColors.FocusBorder else Color(0x26141414)
         val contentColor = if (focused) VibesColors.Obsidian else VibesColors.TextPrimary
-        val borderColor = if (focused) VibesColors.FocusBorder else VibesColors.Emerald.copy(alpha = 0.55f)
+        val surfaceModifier = if (focused) {
+            Modifier.background(VibesColors.FocusBorder, NavPillShape)
+        } else {
+            Modifier.flatBlurGlass(
+                shape = NavPillShape,
+                tint = GlassSurfaceTint,
+                fallbackTint = Color(0x26141414),
+                blurRadius = 20.dp
+            )
+        }
 
         Row(
             modifier = Modifier
@@ -242,8 +257,7 @@ private fun UpdateAvailablePill(
                     scaleX = scaleState.value
                     scaleY = scaleState.value
                 }
-                .background(bgColor, NavPillShape)
-                .border(1.dp, borderColor, NavPillShape)
+                .then(surfaceModifier)
                 .onFocusChanged {
                     focused = it.isFocused
                     onFocusChanged(it.isFocused)
@@ -306,15 +320,20 @@ private fun NavIconCircleItem(
         animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
         label = "navIconScale"
     )
-    val bgColor = when {
-        focused -> VibesColors.FocusBorder
-        selected -> Color(0x28FFFFFF)
-        else -> Color(0x12FFFFFF)
-    }
     val tint = when {
         focused -> VibesColors.Obsidian
         selected -> VibesColors.TextPrimary
         else -> Color(0x99FFFFFF)
+    }
+    val surfaceModifier = if (focused) {
+        Modifier.background(VibesColors.FocusBorder, CircleShape)
+    } else {
+        Modifier.flatBlurGlass(
+            shape = CircleShape,
+            tint = if (selected) Color(0x3DFFFFFF) else GlassSurfaceTint,
+            fallbackTint = if (selected) Color(0x28FFFFFF) else Color(0x16FFFFFF),
+            blurRadius = 20.dp
+        )
     }
 
     Box(
@@ -326,7 +345,7 @@ private fun NavIconCircleItem(
                 scaleX = scaleState.value
                 scaleY = scaleState.value
             }
-            .background(bgColor, CircleShape)
+            .then(surfaceModifier)
             .onFocusChanged { focused = it.isFocused }
             .onKeyEvent { e ->
                 when {
@@ -373,15 +392,15 @@ private fun NavPillItem(
         animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
         label = "navScale"
     )
-    val bgColor = when {
-        focused -> VibesColors.FocusBorder
-        selected -> Color(0x24FFFFFF)
-        else -> Color.Transparent
-    }
     val contentColor = when {
         focused -> VibesColors.Obsidian
         selected -> VibesColors.TextPrimary
         else -> Color(0x99FFFFFF)
+    }
+    val surfaceModifier = when {
+        focused -> Modifier.background(VibesColors.FocusBorder, NavPillShape)
+        selected -> Modifier.background(Color(0x2BFFFFFF), NavPillShape)
+        else -> Modifier
     }
 
     Box(
@@ -392,7 +411,7 @@ private fun NavPillItem(
                 scaleX = scaleState.value
                 scaleY = scaleState.value
             }
-            .background(bgColor, NavPillShape)
+            .then(surfaceModifier)
             .onFocusChanged { focused = it.isFocused }
             .onKeyEvent { e ->
                 when {
