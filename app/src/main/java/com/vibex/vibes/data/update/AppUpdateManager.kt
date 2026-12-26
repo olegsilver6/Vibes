@@ -60,7 +60,11 @@ data class UpdateReleaseInfo(
 sealed interface UpdateState {
     data object Idle : UpdateState
     data object Checking : UpdateState
-    data class UpToDate(val currentVersion: String) : UpdateState
+    data class UpToDate(
+        val currentVersion: String,
+        val releaseTitle: String = "",
+        val notes: String = ""
+    ) : UpdateState
     data class Available(val release: UpdateReleaseInfo) : UpdateState
     data class Downloading(
         val release: UpdateReleaseInfo,
@@ -159,7 +163,11 @@ class AppUpdateManager(
                     }
                 } else {
                     if (manual) {
-                        _state.value = UpdateState.UpToDate(BuildConfig.VERSION_NAME)
+                        _state.value = UpdateState.UpToDate(
+                            currentVersion = BuildConfig.VERSION_NAME,
+                            releaseTitle = release.name.ifBlank { "Vibes v$cleanVersion" },
+                            notes = release.body.trim()
+                        )
                     }
                 }
             } catch (err: Throwable) {
