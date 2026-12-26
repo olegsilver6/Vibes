@@ -176,7 +176,7 @@ fun VibesNavHost() {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .backdropBlurSource(navBlurSource)
+                .backdropBlurSource(navBlurSource, enabled = !modalOverlayHost.hasActiveModals)
         ) {
         NavHost(
             navController = navController,

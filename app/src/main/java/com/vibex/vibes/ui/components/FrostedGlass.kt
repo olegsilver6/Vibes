@@ -39,14 +39,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.layer.setOutline
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -64,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.vibex.vibes.ui.theme.VibesColors
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 val GlassSurfaceTint = VibesColors.GlassSurface
@@ -211,7 +219,8 @@ fun Modifier.frostedModalSurface(
     tint = FrostedGlassModalTint,
     fallbackTint = FrostedGlassCardFallbackTint,
     blurRadius = FrostedGlassBlurRadius,
-    backdropScrim = FrostedGlassModalScrim
+    backdropScrim = FrostedGlassModalScrim,
+    staticBackdrop = true
 )
 
 /**
@@ -261,7 +270,9 @@ fun Modifier.flatBlurGlass(
     fallbackTint: Color = tint,
     outsetX: Dp = 0.dp,
     outsetY: Dp = 0.dp,
-    backdropScrim: Color = Color.Transparent
+    backdropScrim: Color = Color.Transparent,
+    downscale: Float = 4f,
+    staticBackdrop: Boolean = false
 ): Modifier {
     val source = LocalBackdropBlurSource.current
     if (source == null || !supportsNativeBackdropBlur()) {
@@ -286,6 +297,109 @@ fun Modifier.flatBlurGlass(
     var posInRoot by remember { mutableStateOf(Offset.Zero) }
     var positioned by remember { mutableStateOf(false) }
 
+    if (staticBackdrop && outsetX == 0.dp && outsetY == 0.dp) {
+        var cachedBaked by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+        var cachedKey by remember { mutableStateOf<Any?>(null) }
+        var requestedKey by remember { mutableStateOf<Any?>(null) }
+
+        LaunchedEffect(requestedKey) {
+            val key = requestedKey
+            if (key != null && key != cachedKey) {
+                withFrameNanos { }
+                val baked = runCatching {
+                    bakeModalBackdrop(
+                        src = pillLayer.toImageBitmap(),
+                        scrim = backdropScrim,
+                        tint = tint
+                    )
+                }.getOrNull()
+                if (baked != null) {
+                    cachedBaked = baked
+                    cachedKey = key
+                }
+            }
+        }
+
+        return this
+            .onGloballyPositioned { coords ->
+                posInRoot = coords.positionInRoot()
+                positioned = true
+            }
+            .drawWithCache {
+                val totalSize = size
+                val outline = shape.createOutline(totalSize, layoutDirection, this)
+                val clipPath = Path().apply {
+                    when (outline) {
+                        is Outline.Rectangle -> addRect(outline.rect)
+                        is Outline.Rounded -> addRoundRect(outline.roundRect)
+                        is Outline.Generic -> addPath(outline.path)
+                    }
+                }
+                val radiusPx = blurRadius.toPx().coerceAtLeast(1f)
+                val scaleFactor = downscale.coerceAtLeast(1f)
+                val invScale = 1f / scaleFactor
+                val smallW = ceil(totalSize.width * invScale).toInt().coerceAtLeast(1)
+                val smallH = ceil(totalSize.height * invScale).toInt().coerceAtLeast(1)
+                val scaledRadiusPx = (radiusPx * invScale).coerceAtLeast(1f)
+                val blurEffect = BlurEffect(scaledRadiusPx, scaledRadiusPx, TileMode.Clamp)
+                val baked = cachedBaked
+                val bakedKey = cachedKey
+                val cachedBrush = if (baked != null && totalSize.width >= 1f && totalSize.height >= 1f) {
+                    val shader = android.graphics.BitmapShader(
+                        baked,
+                        android.graphics.Shader.TileMode.CLAMP,
+                        android.graphics.Shader.TileMode.CLAMP
+                    )
+                    val matrix = android.graphics.Matrix()
+                    matrix.setScale(
+                        totalSize.width / baked.width.toFloat(),
+                        totalSize.height / baked.height.toFloat()
+                    )
+                    shader.setLocalMatrix(matrix)
+                    ShaderBrush(shader)
+                } else {
+                    null
+                }
+
+                onDrawBehind {
+                    val pos = posInRoot
+                    val key = Triple(smallW, smallH, pos)
+                    if (cachedBrush != null && bakedKey == key) {
+                        drawOutline(outline = outline, brush = cachedBrush)
+                        return@onDrawBehind
+                    }
+                    if (positioned && smallW > 0 && smallH > 0 && source.layer.size.width > 0 && source.layer.size.height > 0) {
+                        pillLayer.renderEffect = blurEffect
+                        pillLayer.clip = true
+                        val origin = source.originInRoot
+                        pillLayer.record(size = IntSize(smallW, smallH)) {
+                            drawRect(color = Color.Black)
+                            scale(scaleX = invScale, scaleY = invScale, pivot = Offset.Zero) {
+                                translate(
+                                    left = -(pos.x - origin.x),
+                                    top = -(pos.y - origin.y)
+                                ) {
+                                    drawLayer(source.layer)
+                                }
+                            }
+                        }
+                        clipPath(clipPath) {
+                            scale(scaleX = scaleFactor, scaleY = scaleFactor, pivot = Offset.Zero) {
+                                drawLayer(pillLayer)
+                            }
+                        }
+                        if (requestedKey != key) {
+                            requestedKey = key
+                        }
+                    }
+                    if (backdropScrim.alpha > 0f) {
+                        drawOutline(outline = outline, color = backdropScrim)
+                    }
+                    drawOutline(outline = outline, color = tint)
+                }
+            }
+    }
+
     return this
         .onGloballyPositioned { coords ->
             posInRoot = coords.positionInRoot()
@@ -296,29 +410,44 @@ fun Modifier.flatBlurGlass(
             val outY = outsetY.toPx()
             val totalSize = Size(size.width + outX * 2f, size.height + outY * 2f)
             val outline = shape.createOutline(totalSize, layoutDirection, this)
+            val clipPath = Path().apply {
+                when (outline) {
+                    is Outline.Rectangle -> addRect(outline.rect)
+                    is Outline.Rounded -> addRoundRect(outline.roundRect)
+                    is Outline.Generic -> addPath(outline.path)
+                }
+            }
             val radiusPx = blurRadius.toPx().coerceAtLeast(1f)
-            val blurEffect = BlurEffect(radiusPx, radiusPx, TileMode.Clamp)
-            val intW = totalSize.width.roundToInt()
-            val intH = totalSize.height.roundToInt()
+            val scaleFactor = downscale.coerceAtLeast(1f)
+            val invScale = 1f / scaleFactor
+            val smallW = ceil(totalSize.width * invScale).toInt().coerceAtLeast(1)
+            val smallH = ceil(totalSize.height * invScale).toInt().coerceAtLeast(1)
+            val scaledRadiusPx = (radiusPx * invScale).coerceAtLeast(1f)
+            val blurEffect = BlurEffect(scaledRadiusPx, scaledRadiusPx, TileMode.Clamp)
 
             onDrawBehind {
-                if (positioned && intW > 0 && intH > 0 && source.layer.size.width > 0 && source.layer.size.height > 0) {
+                if (positioned && smallW > 0 && smallH > 0 && source.layer.size.width > 0 && source.layer.size.height > 0) {
                     pillLayer.renderEffect = blurEffect
                     pillLayer.clip = true
-                    pillLayer.setOutline(outline)
                     val origin = source.originInRoot
                     val pos = posInRoot
-                    pillLayer.record(size = IntSize(intW, intH)) {
+                    pillLayer.record(size = IntSize(smallW, smallH)) {
                         drawRect(color = Color.Black)
-                        translate(
-                            left = -(pos.x - outX - origin.x),
-                            top = -(pos.y - outY - origin.y)
-                        ) {
-                            drawLayer(source.layer)
+                        scale(scaleX = invScale, scaleY = invScale, pivot = Offset.Zero) {
+                            translate(
+                                left = -(pos.x - outX - origin.x),
+                                top = -(pos.y - outY - origin.y)
+                            ) {
+                                drawLayer(source.layer)
+                            }
                         }
                     }
                     translate(left = -outX, top = -outY) {
-                        drawLayer(pillLayer)
+                        clipPath(clipPath) {
+                            scale(scaleX = scaleFactor, scaleY = scaleFactor, pivot = Offset.Zero) {
+                                drawLayer(pillLayer)
+                            }
+                        }
                     }
                 }
                 translate(left = -outX, top = -outY) {
@@ -329,6 +458,24 @@ fun Modifier.flatBlurGlass(
                 }
             }
         }
+}
+
+private fun bakeModalBackdrop(
+    src: ImageBitmap,
+    scrim: Color,
+    tint: Color
+): android.graphics.Bitmap? {
+    val hw = src.asAndroidBitmap()
+    val out = hw.copy(android.graphics.Bitmap.Config.ARGB_8888, true) ?: return null
+    val canvas = android.graphics.Canvas(out)
+    if (scrim.alpha > 0f) {
+        canvas.drawColor(scrim.toArgb())
+    }
+    if (tint.alpha > 0f) {
+        canvas.drawColor(tint.toArgb())
+    }
+    out.setHasAlpha(false)
+    return out
 }
 
 /**

@@ -123,7 +123,6 @@ import com.vibex.vibes.ui.components.FrostedGlassBlurRadius
 import com.vibex.vibes.ui.components.FrostedGlassCardTint
 import com.vibex.vibes.ui.components.FrostedModalOverlay
 import com.vibex.vibes.ui.components.GlassActionButton
-import com.vibex.vibes.ui.components.GlassSurfaceTint
 import com.vibex.vibes.ui.components.LocalBackdropBlurSource
 import com.vibex.vibes.ui.components.VerticalScrollIndicator
 import com.vibex.vibes.ui.components.backdropBlurSource
@@ -264,7 +263,7 @@ fun DetailsScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .backdropBlurSource(detailsBlurSource)
+                .backdropBlurSource(detailsBlurSource, enabled = overviewFocused)
         ) {
             Box(
                 modifier = Modifier
@@ -541,12 +540,7 @@ fun DetailsScreen(
                                             val pillSurface = if (overviewFocused) {
                                                 Modifier.background(VibesColors.FocusBorder, PillShape)
                                             } else {
-                                                Modifier.flatBlurGlass(
-                                                    shape = PillShape,
-                                                    tint = GlassSurfaceTint,
-                                                    fallbackTint = VibesColors.ControlHighlight,
-                                                    blurRadius = 14.dp
-                                                )
+                                                Modifier.background(VibesColors.ControlHighlight, PillShape)
                                             }
                                             Box(
                                                 modifier = Modifier
@@ -694,6 +688,7 @@ fun DetailsScreen(
                         )
                         GlassActionButton(
                             text = if (state.isFavorite) "В избранном" else "В избранное",
+                            idleContainerColor = VibesColors.ControlMedium,
                             onClick = { vm.toggleFavorite() },
                             modifier = Modifier
                                 .focusProperties { up = if (overviewTruncated) overviewFocus else navFocusRequester }
@@ -1174,15 +1169,10 @@ private fun SeasonTab(
         selected -> VibesColors.TextPrimary
         else -> VibesColors.TextBodySoft
     }
-    val surfaceModifier = if (focused) {
-        Modifier.background(VibesColors.FocusBorder, PillShape)
-    } else {
-        Modifier.flatBlurGlass(
-            shape = PillShape,
-            tint = if (selected) VibesColors.ControlSelected else GlassSurfaceTint,
-            fallbackTint = if (selected) VibesColors.ControlSelected else VibesColors.ControlIdleSubtle,
-            blurRadius = 18.dp
-        )
+    val surfaceModifier = when {
+        focused -> Modifier.background(VibesColors.FocusBorder, PillShape)
+        selected -> Modifier.background(VibesColors.ControlSelected, PillShape)
+        else -> Modifier.background(VibesColors.ControlIdleSubtle, PillShape)
     }
 
     Box(

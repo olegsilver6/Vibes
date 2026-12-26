@@ -1,7 +1,8 @@
 package com.vibex.vibes.ui.details
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,7 +39,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -454,11 +454,16 @@ private fun PickerRowCard(
 ) {
     var focused by remember { mutableStateOf(false) }
     var centerDownReceived by remember { mutableStateOf(false) }
-    val scaleState = animateFloatAsState(
-        targetValue = if (focused) 1.01f else 1f,
-        animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
-        label = "pickerScale"
-    )
+    var scaleAnim by remember { mutableStateOf<Animatable<Float, AnimationVector1D>?>(null) }
+    val activeScale = scaleAnim
+    if (activeScale != null) {
+        LaunchedEffect(focused) {
+            activeScale.animateTo(
+                targetValue = if (focused) 1.01f else 1f,
+                animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing)
+            )
+        }
+    }
     // Borderless frosted rows, pure ivory highlight when focused
     val bg = if (focused) VibesColors.FocusBorder else VibesColors.ControlIdleSubtle
     val titleColor = if (focused) VibesColors.Obsidian else VibesColors.TextPrimary
@@ -468,14 +473,25 @@ private fun PickerRowCard(
         modifier = modifier
             .fillMaxWidth()
             .zIndex(if (focused) 1f else 0f)
-            .graphicsLayer {
-                scaleX = scaleState.value
-                scaleY = scaleState.value
-            }
+            .then(
+                if (activeScale != null) {
+                    Modifier.graphicsLayer {
+                        val s = activeScale.value
+                        scaleX = s
+                        scaleY = s
+                    }
+                } else {
+                    Modifier
+                }
+            )
             .background(bg, RoundedCornerShape(10.dp))
             .onFocusChanged {
                 focused = it.isFocused
-                if (!it.isFocused) centerDownReceived = false
+                if (it.isFocused) {
+                    if (scaleAnim == null) scaleAnim = Animatable(1f)
+                } else {
+                    centerDownReceived = false
+                }
             }
             .onKeyEvent { e ->
                 val isCenter = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
@@ -530,8 +546,7 @@ private fun PickerRowCard(
                 badges.forEach { badge ->
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (focused) badge.bgFocused else badge.bgUnfocused)
+                            .background(if (focused) badge.bgFocused else badge.bgUnfocused, RoundedCornerShape(6.dp))
                             .padding(horizontal = 8.dp, vertical = 3.5.dp),
                         contentAlignment = Alignment.Center
                     ) {

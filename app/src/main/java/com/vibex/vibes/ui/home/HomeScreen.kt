@@ -84,11 +84,6 @@ import coil.request.SuccessResult
 import com.vibex.vibes.data.tmdb.TmdbClient
 import com.vibex.vibes.ui.components.ContinueWatchingCard
 import com.vibex.vibes.ui.components.GlassActionButton
-import com.vibex.vibes.ui.components.GlassSurfaceTint
-import com.vibex.vibes.ui.components.LocalBackdropBlurSource
-import com.vibex.vibes.ui.components.backdropBlurSource
-import com.vibex.vibes.ui.components.flatBlurGlass
-import com.vibex.vibes.ui.components.rememberBackdropBlurSource
 import com.vibex.vibes.ui.components.LocalIsScrolling
 import com.vibex.vibes.ui.components.PosterMediaCard
 import com.vibex.vibes.ui.components.SHARED_BACKDROP_HEIGHT
@@ -188,15 +183,12 @@ fun HomeScreen(
         }
     }
 
-    val heroBlurSource = rememberBackdropBlurSource()
     Box(
         modifier = Modifier
             .fillMaxSize()
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .backdropBlurSource(heroBlurSource)
+            modifier = Modifier.fillMaxSize()
         ) {
             Box(
                 modifier = Modifier
@@ -337,7 +329,6 @@ fun HomeScreen(
             } else false
         }
         CompositionLocalProvider(
-            LocalBackdropBlurSource provides heroBlurSource,
             LocalBringIntoViewSpec provides verticalSpec,
             LocalIsScrolling provides { listState.isScrollInProgress }
         ) {
@@ -806,15 +797,10 @@ private fun GenreChip(
         selected -> VibesColors.TextPrimary
         else -> VibesColors.TextChip
     }
-    val surfaceModifier = if (focused) {
-        Modifier.background(VibesColors.FocusBorder, GenreChipShape)
-    } else {
-        Modifier.flatBlurGlass(
-            shape = GenreChipShape,
-            tint = if (selected) VibesColors.ControlSelected else GlassSurfaceTint,
-fallbackTint = if (selected) VibesColors.ControlSelected else VibesColors.ControlIdleSubtle,
-            blurRadius = 18.dp
-        )
+    val surfaceModifier = when {
+        focused -> Modifier.background(VibesColors.FocusBorder, GenreChipShape)
+        selected -> Modifier.background(VibesColors.ControlSelected, GenreChipShape)
+        else -> Modifier.background(VibesColors.ControlIdleSubtle, GenreChipShape)
     }
 
     Box(
