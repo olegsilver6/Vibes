@@ -86,6 +86,8 @@ import com.vibex.vibes.ui.components.ContinueWatchingCard
 import com.vibex.vibes.ui.components.GlassActionButton
 import com.vibex.vibes.ui.components.LocalIsScrolling
 import com.vibex.vibes.ui.components.PosterMediaCard
+import com.vibex.vibes.ui.components.VignettedBackdropLayer
+import com.vibex.vibes.ui.components.tvClickable
 import com.vibex.vibes.ui.components.SHARED_BACKDROP_HEIGHT
 import com.vibex.vibes.ui.components.SHARED_BACKDROP_H_COLORS
 import com.vibex.vibes.ui.components.SHARED_BACKDROP_H_STOPS
@@ -523,7 +525,6 @@ fun HomeScreen(
                             PosterMediaCard(
                                 title = item.displayTitle,
                                 posterUrl = vm.imageUrl(item.posterPath, "w342"),
-                                rating = item.voteAverage,
                                 imdbRating = imdbRating,
                                 year = item.year,
                                 onFocused = {
@@ -554,113 +555,12 @@ private fun HeroBackdropLayer(
     val heroState by heroStateFlow.collectAsState()
     val mediaKey = heroState.item?.mediaKey
     val targetUrl = imageUrl(heroState.item?.backdropPath, "w1280")?.takeIf { it.isNotBlank() }
-    val ctx = LocalContext.current
-
-    val initialCached = remember {
-        val k = heroStateFlow.value.item?.mediaKey
-        val u = imageUrl(heroStateFlow.value.item?.backdropPath, "w1280")?.takeIf { it.isNotBlank() }
-        (if (u != null) SharedBackdropCache.getForUrl(u) else null)
-            ?: (if (k != null) SharedBackdropCache.getForMedia(k) else null)
-    }
-    var previousBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-    var currentBitmap by remember { mutableStateOf<ImageBitmap?>(initialCached?.bitmap) }
-    var displayedUrl by remember { mutableStateOf<String?>(initialCached?.url) }
-    val fadeAlpha = remember { Animatable(1f) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            previousBitmap = null
-            currentBitmap = null
-            displayedUrl = null
-        }
-    }
-
-    LaunchedEffect(targetUrl, mediaKey) {
-        if (targetUrl == null || targetUrl == displayedUrl) return@LaunchedEffect
-        val cached = SharedBackdropCache.getForUrl(targetUrl)
-        if (cached != null) {
-            currentBitmap = cached.bitmap
-            displayedUrl = cached.url
-            previousBitmap = null
-            fadeAlpha.snapTo(1f)
-            return@LaunchedEffect
-        }
-        if (isScrolling()) {
-            snapshotFlow(isScrolling).first { !it }
-        }
-        val req = ImageRequest.Builder(ctx)
-            .data(targetUrl)
-            .size(1280, 720)
-            .bitmapConfig(Bitmap.Config.ARGB_8888)
-            .memoryCachePolicy(CachePolicy.DISABLED)
-            .allowHardware(false)
-            .build()
-        val result = ctx.imageLoader.execute(req)
-        if (result is SuccessResult) {
-            val srcBitmap = (result.drawable as? BitmapDrawable)?.bitmap
-                ?: return@LaunchedEffect
-            val nextBitmap = withContext(Dispatchers.Default) {
-                try {
-                    bakeVignettedBackdrop(
-                        src = srcBitmap,
-                        outW = SHARED_BACKDROP_WIDTH,
-                        outH = SHARED_BACKDROP_HEIGHT,
-                        hColors = SHARED_BACKDROP_H_COLORS,
-                        hStops = SHARED_BACKDROP_H_STOPS,
-                        vColors = SHARED_BACKDROP_V_COLORS,
-                        vStops = SHARED_BACKDROP_V_STOPS
-                    )
-                } finally {
-                    if (!srcBitmap.isRecycled) srcBitmap.recycle()
-                }
-            }
-            if (mediaKey != null) {
-                SharedBackdropCache.put(mediaKey, targetUrl, nextBitmap)
-            }
-            if (isScrolling()) {
-                snapshotFlow(isScrolling).first { !it }
-            }
-            if (currentBitmap != null && (fadeAlpha.value >= 0.5f || previousBitmap == null)) {
-                previousBitmap = currentBitmap
-            }
-            currentBitmap = nextBitmap
-            displayedUrl = targetUrl
-            fadeAlpha.snapTo(0f)
-            fadeAlpha.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing)
-            )
-            previousBitmap = null
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .fillMaxHeight(0.86f)
-    ) {
-        val prev = previousBitmap
-        val curr = currentBitmap
-        if (prev != null) {
-            Image(
-                bitmap = prev,
-                contentDescription = null,
-                contentScale = ContentScale.FillBounds,
-                filterQuality = FilterQuality.Low,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-        if (curr != null) {
-            Image(
-                bitmap = curr,
-                contentDescription = null,
-                contentScale = ContentScale.FillBounds,
-                filterQuality = FilterQuality.Low,
-                alpha = fadeAlpha.value,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-    }
+    VignettedBackdropLayer(
+        mediaKey = mediaKey,
+        backdropUrl = targetUrl,
+        crossfade = true,
+        isScrolling = isScrolling
+    )
 }
 
 @Composable
@@ -814,21 +714,12 @@ private fun GenreChip(
                 scaleY = scaleState.value
             }
             .then(surfaceModifier)
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) onFocused()
-            }
-            .onKeyEvent { e ->
-                if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
-                    onClick()
-                    true
-                } else false
-            }
-            .focusable()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
+            .tvClickable(
+                onClick = onClick,
+                onFocusChanged = { isFocused ->
+                    focused = isFocused
+                    if (isFocused) onFocused()
+                }
             )
             .padding(horizontal = 16.dp, vertical = 7.dp)
     ) {

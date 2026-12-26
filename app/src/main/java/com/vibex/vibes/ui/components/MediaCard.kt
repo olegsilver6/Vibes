@@ -289,7 +289,6 @@ fun rememberHorizontalBringIntoViewSpec(edgePaddingDp: Dp = 48.dp): BringIntoVie
 fun PosterMediaCard(
     title: String,
     posterUrl: String?,
-    rating: Double = 0.0,
     imdbRating: Double? = null,
     year: String = "",
     onClick: () -> Unit,
@@ -299,14 +298,6 @@ fun PosterMediaCard(
 ) {
     val context = LocalContext.current
     var focused by remember { mutableStateOf(false) }
-    var centerDownReceived by remember { mutableStateOf(false) }
-    var scaleAnim by remember { mutableStateOf<Animatable<Float, AnimationVector1D>?>(null) }
-    val activeScale = scaleAnim
-    if (activeScale != null) {
-        LaunchedEffect(focused) {
-            activeScale.animateTo(if (focused) 1.04f else 1f, animationSpec = CardScaleSpec)
-        }
-    }
     val imageRequest = remember(posterUrl) {
         posterUrl?.takeIf { it.isNotBlank() }?.let { url ->
             ImageRequest.Builder(context)
@@ -323,42 +314,13 @@ fun PosterMediaCard(
         modifier = modifier
             .width(cardWidth)
             .zIndex(if (focused) 1f else 0f)
-            .graphicsLayer {
-                val s = scaleAnim?.value ?: 1f
-                scaleX = s
-                scaleY = s
-            }
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) {
-                    if (scaleAnim == null) scaleAnim = Animatable(1f)
-                    onFocused()
-                } else {
-                    centerDownReceived = false
+            .tvFocusScale(focused = focused, focusedScale = 1.04f, animationSpec = CardScaleSpec)
+            .tvClickable(
+                onClick = onClick,
+                onFocusChanged = { isFocused ->
+                    focused = isFocused
+                    if (isFocused) onFocused()
                 }
-            }
-            .onKeyEvent { e ->
-                val isCenter = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
-                if (!isCenter) return@onKeyEvent false
-                when (e.type) {
-                    KeyEventType.KeyDown -> {
-                        if (e.nativeKeyEvent.repeatCount == 0) centerDownReceived = true
-                        true
-                    }
-                    KeyEventType.KeyUp -> {
-                        val fire = centerDownReceived
-                        centerDownReceived = false
-                        if (fire) onClick()
-                        true
-                    }
-                    else -> false
-                }
-            }
-            .focusable()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
             )
     ) {
         Box(
@@ -427,7 +389,6 @@ fun PosterMediaCard(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ContinueWatchingCard(
     title: String,
@@ -442,18 +403,7 @@ fun ContinueWatchingCard(
     cardWidth: Dp = 248.dp
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var focused by remember { mutableStateOf(false) }
-    var centerDownReceived by remember { mutableStateOf(false) }
-    var longPressJob by remember { mutableStateOf<Job?>(null) }
-    var longPressTriggered by remember { mutableStateOf(false) }
-    var scaleAnim by remember { mutableStateOf<Animatable<Float, AnimationVector1D>?>(null) }
-    val activeScale = scaleAnim
-    if (activeScale != null) {
-        LaunchedEffect(focused) {
-            activeScale.animateTo(if (focused) 1.035f else 1f, animationSpec = CardScaleSpec)
-        }
-    }
     val imageRequest = remember(imageUrl) {
         imageUrl?.takeIf { it.isNotBlank() }?.let { url ->
             ImageRequest.Builder(context)
@@ -471,11 +421,7 @@ fun ContinueWatchingCard(
             .width(cardWidth)
             .aspectRatio(16f / 9f)
             .zIndex(if (focused) 1f else 0f)
-            .graphicsLayer {
-                val s = scaleAnim?.value ?: 1f
-                scaleX = s
-                scaleY = s
-            }
+            .tvFocusScale(focused = focused, focusedScale = 1.035f, animationSpec = CardScaleSpec)
             .clip(CardShape)
             .then(
                 if (imageRequest == null) Modifier.background(VibesColors.ElevatedSurface)
@@ -486,66 +432,13 @@ fun ContinueWatchingCard(
                     Modifier.border(1.25.dp, VibesColors.TextEmphasis, CardShape)
                 } else Modifier
             )
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) {
-                    if (scaleAnim == null) scaleAnim = Animatable(1f)
-                    onFocused()
-                } else {
-                    centerDownReceived = false
-                    longPressJob?.cancel()
-                    longPressJob = null
-                    longPressTriggered = false
-                }
-            }
-            .onKeyEvent { e ->
-                val isCenter = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
-                if (!isCenter) return@onKeyEvent false
-                if (onLongClick != null) {
-                    when (e.type) {
-                        KeyEventType.KeyDown -> {
-                            if (e.nativeKeyEvent.repeatCount == 0) {
-                                longPressTriggered = false
-                                longPressJob?.cancel()
-                                longPressJob = scope.launch {
-                                    delay(android.view.ViewConfiguration.getLongPressTimeout().toLong().coerceAtMost(420L))
-                                    longPressTriggered = true
-                                    onLongClick()
-                                }
-                            }
-                            true
-                        }
-                        KeyEventType.KeyUp -> {
-                            longPressJob?.cancel()
-                            longPressJob = null
-                            if (!longPressTriggered) onClick()
-                            longPressTriggered = false
-                            true
-                        }
-                        else -> false
-                    }
-                } else {
-                    when (e.type) {
-                        KeyEventType.KeyDown -> {
-                            if (e.nativeKeyEvent.repeatCount == 0) centerDownReceived = true
-                            true
-                        }
-                        KeyEventType.KeyUp -> {
-                            val fire = centerDownReceived
-                            centerDownReceived = false
-                            if (fire) onClick()
-                            true
-                        }
-                        else -> false
-                    }
-                }
-            }
-            .focusable()
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
+            .tvClickable(
                 onClick = onClick,
-                onLongClick = onLongClick
+                onLongClick = onLongClick,
+                onFocusChanged = { isFocused ->
+                    focused = isFocused
+                    if (isFocused) onFocused()
+                }
             )
     ) {
         if (imageRequest != null) {
@@ -622,7 +515,6 @@ fun ContinueWatchingCard(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GlassActionButton(
     text: String,
@@ -635,11 +527,7 @@ fun GlassActionButton(
     idleContainerColor: Color? = null,
     leadingContent: (@Composable (Color) -> Unit)? = null
 ) {
-    val scope = rememberCoroutineScope()
     var focused by remember { mutableStateOf(false) }
-    var centerDownReceived by remember { mutableStateOf(false) }
-    var longPressJob by remember { mutableStateOf<Job?>(null) }
-    var longPressTriggered by remember { mutableStateOf(false) }
     val scaleState = animateFloatAsState(
         targetValue = if (focused) focusedScale else 1f,
         animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
@@ -674,63 +562,10 @@ fun GlassActionButton(
                 scaleY = scaleState.value
             }
             .then(surfaceModifier)
-            .onFocusChanged {
-                focused = it.isFocused
-                if (!it.isFocused) {
-                    centerDownReceived = false
-                    longPressJob?.cancel()
-                    longPressJob = null
-                    longPressTriggered = false
-                }
-            }
-            .onKeyEvent { e ->
-                val isCenter = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
-                if (!isCenter) return@onKeyEvent false
-                if (onLongClick != null) {
-                    when (e.type) {
-                        KeyEventType.KeyDown -> {
-                            if (e.nativeKeyEvent.repeatCount == 0) {
-                                longPressTriggered = false
-                                longPressJob?.cancel()
-                                longPressJob = scope.launch {
-                                    delay(android.view.ViewConfiguration.getLongPressTimeout().toLong().coerceAtMost(420L))
-                                    longPressTriggered = true
-                                    onLongClick()
-                                }
-                            }
-                            true
-                        }
-                        KeyEventType.KeyUp -> {
-                            longPressJob?.cancel()
-                            longPressJob = null
-                            if (!longPressTriggered) onClick()
-                            longPressTriggered = false
-                            true
-                        }
-                        else -> false
-                    }
-                } else {
-                    when (e.type) {
-                        KeyEventType.KeyDown -> {
-                            if (e.nativeKeyEvent.repeatCount == 0) centerDownReceived = true
-                            true
-                        }
-                        KeyEventType.KeyUp -> {
-                            val fire = centerDownReceived
-                            centerDownReceived = false
-                            if (fire) onClick()
-                            true
-                        }
-                        else -> false
-                    }
-                }
-            }
-            .focusable()
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
+            .tvClickable(
                 onClick = onClick,
-                onLongClick = onLongClick
+                onLongClick = onLongClick,
+                onFocusChanged = { focused = it }
             )
             .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,

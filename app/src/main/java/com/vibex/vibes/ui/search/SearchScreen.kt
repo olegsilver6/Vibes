@@ -86,8 +86,11 @@ import com.vibex.vibes.ui.components.GlassActionButton
 import com.vibex.vibes.ui.components.LocalIsScrolling
 import com.vibex.vibes.ui.components.PillShape
 import com.vibex.vibes.ui.components.PosterMediaCard
+import com.vibex.vibes.ui.components.TvDelayedTextField
 import com.vibex.vibes.ui.components.rememberImdbTitleRating
-import com.vibex.vibes.ui.components.rememberVerticalBringIntoViewSpec
+import com.vibex.vibes.ui.components.rememberTvGridScrollController
+import com.vibex.vibes.ui.components.tvClickable
+import com.vibex.vibes.ui.components.tvFocusScale
 import com.vibex.vibes.ui.theme.VibesColors
 import com.vibex.vibes.ui.theme.VibesFontFamily
 import com.vibex.vibes.ui.theme.opticalButtonText
@@ -109,20 +112,11 @@ fun SearchScreen(
     val recent by vm.recentQueries.collectAsState()
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
-
-    val scrollState = remember {
-        object {
-            var pinToTop = true
-            var lastGridRow = -1
-            var allowVerticalScroll = true
-        }
-    }
-
-    val pinHeaderToTop: () -> Unit = {
-        scrollState.pinToTop = true
-        scrollState.lastGridRow = 0
-        scrollState.allowVerticalScroll = true
-    }
+    val scrollController = rememberTvGridScrollController(
+        gridState = gridState,
+        centerFraction = 0.50f
+    )
+    val pinHeaderToTop = scrollController.pinHeaderToTop
 
     DisposableEffect(Unit) {
         onRegisterMoveDown {
@@ -165,34 +159,10 @@ fun SearchScreen(
 
     val showRecent = recent.isNotEmpty() && state.query.isBlank()
     val resultStartIndex = 1 + (if (showRecent) 1 else 0)
-
-    val markGridItemFocused: (Int) -> Unit = { gridItemIndex ->
-        val row = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == gridItemIndex }?.row ?: gridItemIndex
-        scrollState.pinToTop = row <= 1
-        if (row != scrollState.lastGridRow) {
-            scrollState.lastGridRow = row
-            scrollState.allowVerticalScroll = true
-        }
-    }
-
-    val verticalSpec = rememberVerticalBringIntoViewSpec(
-        centerFraction = 0.50f,
-        shouldPinToTop = { scrollState.pinToTop },
-        isAtTop = { gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0 },
-        topScrollRemainingPx = {
-            if (gridState.firstVisibleItemIndex == 0) {
-                gridState.firstVisibleItemScrollOffset.toFloat()
-            } else {
-                val avgSize = gridState.layoutInfo.visibleItemsInfo
-                    .firstOrNull()?.size?.height?.takeIf { it > 0 } ?: 260
-                (gridState.firstVisibleItemIndex * avgSize + gridState.firstVisibleItemScrollOffset).toFloat()
-            }
-        },
-        allowVerticalScroll = { scrollState.allowVerticalScroll }
-    )
+    val markGridItemFocused = scrollController.markGridItemFocused
 
     CompositionLocalProvider(
-        LocalBringIntoViewSpec provides verticalSpec,
+        LocalBringIntoViewSpec provides scrollController.verticalSpec,
         LocalIsScrolling provides { gridState.isScrollInProgress }
     ) {
         LazyVerticalGrid(
@@ -203,18 +173,7 @@ fun SearchScreen(
             verticalArrangement = Arrangement.spacedBy(22.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .onPreviewKeyEvent { e ->
-                    if (e.type == KeyEventType.KeyDown) {
-                        when (e.key) {
-                            Key.DirectionUp, Key.DirectionDown, Key.PageUp, Key.PageDown ->
-                                scrollState.allowVerticalScroll = true
-                            Key.DirectionLeft, Key.DirectionRight ->
-                                scrollState.allowVerticalScroll = false
-                            else -> Unit
-                        }
-                    }
-                    false
-                }
+                .then(scrollController.previewKeysModifier)
         ) {
             item(
                 key = "search_bar",
@@ -364,7 +323,6 @@ fun SearchScreen(
                         PosterMediaCard(
                             title = item.displayTitle,
                             posterUrl = vm.imageUrl(item.posterPath, "w342"),
-                            rating = item.voteAverage,
                             imdbRating = imdbRating,
                             year = item.year,
                             onFocused = { markGridItemFocused(idx + resultStartIndex) },
@@ -384,44 +342,21 @@ private fun VoiceCircleButton(
     modifier: Modifier = Modifier
 ) {
     var focused by remember { mutableStateOf(false) }
-    var scaleAnim by remember { mutableStateOf<Animatable<Float, AnimationVector1D>?>(null) }
-    val activeScale = scaleAnim
-    if (activeScale != null) {
-        LaunchedEffect(focused) {
-            activeScale.animateTo(if (focused) 1.06f else 1f, animationSpec = ChipScaleSpec)
-        }
-    }
     val bgColor = if (focused) VibesColors.FocusBorder else VibesColors.ControlMedium
-val tint = if (focused) VibesColors.Obsidian else VibesColors.TextEmphasis
+    val tint = if (focused) VibesColors.Obsidian else VibesColors.TextEmphasis
 
     Box(
         modifier = modifier
             .size(42.dp)
             .zIndex(if (focused) 1f else 0f)
-            .graphicsLayer {
-                val s = scaleAnim?.value ?: 1f
-                scaleX = s
-                scaleY = s
-            }
+            .tvFocusScale(focused = focused, focusedScale = 1.06f, animationSpec = ChipScaleSpec)
             .background(bgColor, CircleShape)
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) {
-                    if (scaleAnim == null) scaleAnim = Animatable(1f)
-                    onFocused()
+            .tvClickable(
+                onClick = onClick,
+                onFocusChanged = { isFocused ->
+                    focused = isFocused
+                    if (isFocused) onFocused()
                 }
-            }
-            .onKeyEvent { e ->
-                if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
-                    onClick()
-                    true
-                } else false
-            }
-            .focusable()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -444,155 +379,29 @@ private fun DelayedSearchInput(
     onFocused: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var boxFocused by remember { mutableStateOf(false) }
-    var isEditing by remember { mutableStateOf(false) }
-    var editingDismissed by remember { mutableStateOf(false) }
-    val inputFocus = remember { FocusRequester() }
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-
-    val exitEditing: (Boolean) -> Unit = { dismissedByUser ->
-        keyboardController?.hide()
-        editingDismissed = dismissedByUser
-        isEditing = false
-    }
-
-    LaunchedEffect(boxFocused, isEditing, editingDismissed) {
-        if (boxFocused && !isEditing && !editingDismissed) {
-            delay(850)
-            isEditing = true
-        }
-    }
-
-    LaunchedEffect(isEditing) {
-        if (isEditing) {
-            runCatching { inputFocus.requestFocus() }
-            keyboardController?.show()
-        } else if (editingDismissed) {
-            runCatching { boxFocusRequester.requestFocus() }
-        }
-    }
-
-    val highlighted = boxFocused || isEditing
-    val baseModifier = modifier
-        .height(42.dp)
-        .background(VibesColors.InputSurface, PillShape)
-        .then(
-            if (highlighted) Modifier.border(1.dp, VibesColors.InputFocusBorder, PillShape)
-            else Modifier
-        )
-        .padding(horizontal = 18.dp)
-
-    if (!isEditing) {
-        Row(
-            modifier = baseModifier
-                .focusRequester(boxFocusRequester)
-                .focusProperties { up = navFocusRequester }
-                .onFocusChanged {
-                    boxFocused = it.isFocused
-                    if (it.isFocused) {
-                        onFocused()
-                    } else if (!isEditing) {
-                        editingDismissed = false
-                    }
-                }
-                .onKeyEvent { e ->
-                    if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
-                        editingDismissed = false
-                        isEditing = true
-                        true
-                    } else false
-                }
-                .focusable()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) {
-                    editingDismissed = false
-                    isEditing = true
-                },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+    TvDelayedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        placeholder = "Поиск фильмов и сериалов…",
+        modifier = modifier,
+        imeAction = ImeAction.Search,
+        onImeAction = { onSubmit(query) },
+        shape = PillShape,
+        height = 42.dp,
+        contentPadding = PaddingValues(horizontal = 18.dp),
+        fontSize = 13.sp,
+        boxFocusRequester = boxFocusRequester,
+        upFocusRequester = navFocusRequester,
+        onFocused = onFocused,
+        leadingIcon = {
             Icon(
                 imageVector = Icons.Rounded.Search,
                 contentDescription = null,
                 tint = VibesColors.TextSecondary,
                 modifier = Modifier.size(16.dp)
             )
-            Text(
-                text = query.ifEmpty { "Поиск фильмов и сериалов…" },
-                color = if (query.isEmpty()) VibesColors.TextMuted else VibesColors.TextPrimary,
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
         }
-    } else {
-        Row(
-            modifier = baseModifier,
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Search,
-                contentDescription = null,
-                tint = VibesColors.TextSecondary,
-                modifier = Modifier.size(16.dp)
-            )
-            Box(modifier = Modifier.weight(1f)) {
-                if (query.isEmpty()) {
-                    Text(
-                        text = "Поиск фильмов и сериалов…",
-                        color = VibesColors.TextMuted,
-                        fontSize = 13.sp
-                    )
-                }
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        fontFamily = VibesFontFamily,
-                        color = VibesColors.TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Normal
-                    ),
-                    cursorBrush = SolidColor(VibesColors.TextPrimary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = {
-                        onSubmit(query)
-                        exitEditing(true)
-                    }),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(inputFocus)
-                        .onPreviewKeyEvent { e ->
-                            if (e.type == KeyEventType.KeyDown) {
-                                when (e.key) {
-                                    Key.Back, Key.Escape -> {
-                                        exitEditing(true)
-                                        true
-                                    }
-                                    Key.DirectionUp -> {
-                                        exitEditing(false)
-                                        runCatching { navFocusRequester.requestFocus() }
-                                        true
-                                    }
-                                    Key.DirectionDown -> {
-                                        exitEditing(false)
-                                        focusManager.moveFocus(FocusDirection.Down)
-                                        true
-                                    }
-                                    else -> false
-                                }
-                            } else false
-                        }
-                )
-            }
-        }
-    }
+    )
 }
 
 @Composable
@@ -602,39 +411,16 @@ private fun RecentChip(
     onFocused: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    var scaleAnim by remember { mutableStateOf<Animatable<Float, AnimationVector1D>?>(null) }
-    val activeScale = scaleAnim
-    if (activeScale != null) {
-        LaunchedEffect(focused) {
-            activeScale.animateTo(if (focused) 1.03f else 1f, animationSpec = ChipScaleSpec)
-        }
-    }
     Box(
         modifier = Modifier
-            .graphicsLayer {
-                val s = scaleAnim?.value ?: 1f
-                scaleX = s
-                scaleY = s
-            }
+            .tvFocusScale(focused = focused, focusedScale = 1.03f, animationSpec = ChipScaleSpec)
             .background(if (focused) VibesColors.FocusBorder else VibesColors.ControlIdleSubtle, PillShape)
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) {
-                    if (scaleAnim == null) scaleAnim = Animatable(1f)
-                    onFocused()
+            .tvClickable(
+                onClick = onClick,
+                onFocusChanged = { isFocused ->
+                    focused = isFocused
+                    if (isFocused) onFocused()
                 }
-            }
-            .onKeyEvent { e ->
-                if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
-                    onClick()
-                    true
-                } else false
-            }
-            .focusable()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
             )
             .padding(horizontal = 15.dp, vertical = 7.dp)
     ) {
@@ -656,54 +442,17 @@ private fun ClearHistoryChip(
     onFocused: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    var centerDownReceived by remember { mutableStateOf(false) }
-    var scaleAnim by remember { mutableStateOf<Animatable<Float, AnimationVector1D>?>(null) }
-    val activeScale = scaleAnim
-    if (activeScale != null) {
-        LaunchedEffect(focused) {
-            activeScale.animateTo(if (focused) 1.03f else 1f, animationSpec = ChipScaleSpec)
-        }
-    }
     val fg = if (focused) VibesColors.Obsidian else VibesColors.TextSecondary
     Row(
         modifier = Modifier
-            .graphicsLayer {
-                val s = scaleAnim?.value ?: 1f
-                scaleX = s
-                scaleY = s
-            }
+            .tvFocusScale(focused = focused, focusedScale = 1.03f, animationSpec = ChipScaleSpec)
             .background(if (focused) VibesColors.FocusBorder else VibesColors.InputSurface, PillShape)
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) {
-                    if (scaleAnim == null) scaleAnim = Animatable(1f)
-                    onFocused()
-                } else {
-                    centerDownReceived = false
+            .tvClickable(
+                onClick = onClick,
+                onFocusChanged = { isFocused ->
+                    focused = isFocused
+                    if (isFocused) onFocused()
                 }
-            }
-            .onKeyEvent { e ->
-                val isCenter = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
-                if (!isCenter) return@onKeyEvent false
-                when (e.type) {
-                    KeyEventType.KeyDown -> {
-                        if (e.nativeKeyEvent.repeatCount == 0) centerDownReceived = true
-                        true
-                    }
-                    KeyEventType.KeyUp -> {
-                        val fire = centerDownReceived
-                        centerDownReceived = false
-                        if (fire) onClick()
-                        true
-                    }
-                    else -> false
-                }
-            }
-            .focusable()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
             )
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -105,12 +105,14 @@ import com.vibex.vibes.ui.components.GlassSurfaceTint
 import com.vibex.vibes.ui.components.MarkdownBlocksView
 import com.vibex.vibes.ui.components.MarkdownParser
 import com.vibex.vibes.ui.components.PillShape
-import com.vibex.vibes.ui.components.VerticalScrollIndicator
+import com.vibex.vibes.ui.components.ScrollableFrostedModal
+import com.vibex.vibes.ui.components.TvDelayedTextField
 import com.vibex.vibes.ui.components.findMaxFittingLength
 import com.vibex.vibes.ui.components.flatBlurGlass
-import com.vibex.vibes.ui.components.frostedModalSurface
 import com.vibex.vibes.ui.components.isScrollableNow
 import com.vibex.vibes.ui.components.snapPrefixToWordBoundary
+import com.vibex.vibes.ui.components.tvClickable
+import com.vibex.vibes.ui.util.FormatUtils
 import com.vibex.vibes.ui.theme.VibesColors
 import com.vibex.vibes.ui.theme.VibesFontFamily
 import com.vibex.vibes.ui.theme.opticalButtonText
@@ -719,7 +721,7 @@ private fun AboutSection(
                 when (updateState) {
                     is UpdateState.Available -> {
                         val release = updateState.release
-                        val sizeLabel = formatApkSizeMb(release.apkSizeBytes)
+                        val sizeLabel = FormatUtils.formatMb(release.apkSizeBytes)
                         Text(
                             text = buildString {
                                 append("Доступна новая версия v${release.version}")
@@ -746,8 +748,8 @@ private fun AboutSection(
                                     .background(VibesColors.TextPrimary, PillShape)
                             )
                         }
-                        val dlMb = formatApkSizeMb(updateState.downloadedBytes)
-                        val totalMb = formatApkSizeMb(updateState.totalBytes)
+                        val dlMb = FormatUtils.formatMb(updateState.downloadedBytes)
+                        val totalMb = FormatUtils.formatMb(updateState.totalBytes)
                         if (totalMb.isNotEmpty()) {
                             Text(
                                 text = "$dlMb / $totalMb",
@@ -1011,121 +1013,26 @@ private fun ReleaseNotesDialog(
     rawMarkdown: String,
     onDismiss: () -> Unit
 ) {
-    val closeFocus = remember { FocusRequester() }
-    val scrollState = rememberScrollState()
-    val scope = rememberCoroutineScope()
-    val scrollStepPx = with(LocalDensity.current) { 96.dp.toPx() }
     val blocks = remember(rawMarkdown) { MarkdownParser.parseBlocks(rawMarkdown) }
+    val resolvedSubtitle = if (subtitle.isNotBlank() && !title.contains(subtitle, ignoreCase = true)) {
+        subtitle
+    } else ""
 
-    FrostedModalOverlay(
-        onDismiss = onDismiss,
-        initialFocusRequester = closeFocus
-    ) {
+    ScrollableFrostedModal(
+        title = title,
+        subtitle = resolvedSubtitle,
+        maxWidth = 720.dp,
+        maxHeight = 540.dp,
+        showHeaderDivider = true,
+        onDismiss = onDismiss
+    ) { scrollState ->
         Column(
             modifier = Modifier
-                .widthIn(max = 720.dp)
-                .heightIn(max = 540.dp)
-                .padding(horizontal = 32.dp)
-                .frostedModalSurface(RoundedCornerShape(20.dp))
-                .onPreviewKeyEvent { e ->
-                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    val isRepeat = e.nativeKeyEvent.repeatCount > 0
-                    val pageStepPx = (scrollState.viewportSize * 0.8f).coerceAtLeast(scrollStepPx)
-                    when (e.key) {
-                        Key.DirectionDown -> {
-                            if (scrollState.canScrollForward) {
-                                scope.launch {
-                                    if (isRepeat) scrollState.scrollBy(scrollStepPx)
-                                    else scrollState.animateScrollBy(scrollStepPx)
-                                }
-                                true
-                            } else false
-                        }
-                        Key.DirectionUp -> {
-                            if (scrollState.canScrollBackward) {
-                                scope.launch {
-                                    if (isRepeat) scrollState.scrollBy(-scrollStepPx)
-                                    else scrollState.animateScrollBy(-scrollStepPx)
-                                }
-                                true
-                            } else false
-                        }
-                        Key.PageDown, Key.ChannelDown -> {
-                            if (scrollState.canScrollForward) {
-                                scope.launch { scrollState.animateScrollBy(pageStepPx) }
-                                true
-                            } else false
-                        }
-                        Key.PageUp, Key.ChannelUp -> {
-                            if (scrollState.canScrollBackward) {
-                                scope.launch { scrollState.animateScrollBy(-pageStepPx) }
-                                true
-                            } else false
-                        }
-                        else -> false
-                    }
-                }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {}
-                )
-                .padding(28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .fillMaxWidth()
+                .verticalScroll(scrollState)
+                .padding(end = if (scrollState.isScrollableNow) 14.dp else 0.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    color = VibesColors.TextPrimary,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (subtitle.isNotBlank() && !title.contains(subtitle, ignoreCase = true)) {
-                    Text(
-                        text = subtitle,
-                        color = VibesColors.TextSecondary,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            HorizontalDivider(thickness = 0.5.dp, color = VibesColors.GlassBorder)
-            Box(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(scrollState)
-                        .padding(end = if (scrollState.isScrollableNow) 14.dp else 0.dp)
-                ) {
-                    MarkdownBlocksView(blocks = blocks)
-                }
-                VerticalScrollIndicator(scrollState = scrollState)
-            }
-            Spacer(modifier = Modifier.height(2.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (scrollState.isScrollableNow) "▲▼ Прокрутка" else "",
-                    color = VibesColors.TextMuted,
-                    fontSize = 11.5.sp
-                )
-                GlassActionButton(
-                    text = "Закрыть",
-                    primary = true,
-                    onClick = onDismiss,
-                    modifier = Modifier.focusRequester(closeFocus)
-                )
-            }
+            MarkdownBlocksView(blocks = blocks)
         }
     }
 }
@@ -1149,12 +1056,6 @@ private fun InfoRow(label: String, value: String) {
             fontSize = 12.5.sp
         )
     }
-}
-
-private fun formatApkSizeMb(bytes: Long): String {
-    if (bytes <= 0L) return ""
-    val mb = bytes / (1024.0 * 1024.0)
-    return String.format(Locale.US, "%.1f МБ", mb)
 }
 
 @Composable
@@ -1232,18 +1133,9 @@ private fun SegmentedOptionItem(label: String, selected: Boolean, onClick: () ->
                 scaleY = scaleState.value
             }
             .background(bg, optShape)
-            .onFocusChanged { focused = it.isFocused }
-            .onKeyEvent { e ->
-                if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
-                    onClick()
-                    true
-                } else false
-            }
-            .focusable()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
+            .tvClickable(
+                onClick = onClick,
+                onFocusChanged = { focused = it }
             )
             .padding(horizontal = 15.dp, vertical = 7.dp)
     ) {
@@ -1266,131 +1158,12 @@ private fun SettingsTextField(
     placeholder: String,
     isPassword: Boolean = false
 ) {
-    var boxFocused by remember { mutableStateOf(false) }
-    var isEditing by remember { mutableStateOf(false) }
-    var editingDismissed by remember { mutableStateOf(false) }
-    val boxFocus = remember { FocusRequester() }
-    val inputFocus = remember { FocusRequester() }
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-
-    val exitEditing: (Boolean) -> Unit = { dismissedByUser ->
-        keyboardController?.hide()
-        editingDismissed = dismissedByUser
-        isEditing = false
-    }
-
-    LaunchedEffect(boxFocused, isEditing, editingDismissed) {
-        if (boxFocused && !isEditing && !editingDismissed) {
-            delay(850)
-            isEditing = true
-        }
-    }
-
-    LaunchedEffect(isEditing) {
-        if (isEditing) {
-            runCatching { inputFocus.requestFocus() }
-            keyboardController?.show()
-        } else if (editingDismissed) {
-            runCatching { boxFocus.requestFocus() }
-        }
-    }
-
-    val highlighted = boxFocused || isEditing
-    val fieldShape = RoundedCornerShape(10.dp)
-    val baseModifier = Modifier
-        .fillMaxWidth()
-        .background(VibesColors.InputSurface, fieldShape)
-        .then(
-            if (highlighted) Modifier.border(1.dp, VibesColors.InputFocusBorder, fieldShape)
-            else Modifier
-        )
-        .padding(horizontal = 14.dp, vertical = 11.dp)
-
-    if (!isEditing) {
-        val displayText = when {
-            value.isEmpty() -> placeholder
-            isPassword -> "•".repeat(value.length.coerceAtMost(16))
-            else -> value
-        }
-        Box(
-            modifier = baseModifier
-                .focusRequester(boxFocus)
-                .onFocusChanged {
-                    boxFocused = it.isFocused
-                    if (!it.isFocused && !isEditing) {
-                        editingDismissed = false
-                    }
-                }
-                .onKeyEvent { e ->
-                    if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
-                        editingDismissed = false
-                        isEditing = true
-                        true
-                    } else false
-                }
-                .focusable()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) {
-                    editingDismissed = false
-                    isEditing = true
-                }
-        ) {
-            Text(
-                text = displayText,
-                color = if (value.isEmpty()) VibesColors.TextMuted else VibesColors.TextPrimary,
-                fontSize = 12.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    } else {
-        Box(modifier = baseModifier) {
-            if (value.isEmpty()) {
-                Text(text = placeholder, color = VibesColors.TextMuted, fontSize = 12.5.sp)
-            }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
-                textStyle = TextStyle(
-                    fontFamily = VibesFontFamily,
-                    color = VibesColors.TextPrimary,
-                    fontSize = 12.5.sp
-                ),
-                cursorBrush = SolidColor(VibesColors.TextPrimary),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { exitEditing(true) }),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(inputFocus)
-                    .onPreviewKeyEvent { e ->
-                        if (e.type == KeyEventType.KeyDown) {
-                            when (e.key) {
-                                Key.Back, Key.Escape -> {
-                                    exitEditing(true)
-                                    true
-                                }
-                                Key.DirectionUp -> {
-                                    exitEditing(false)
-                                    focusManager.moveFocus(FocusDirection.Up)
-                                    true
-                                }
-                                Key.DirectionDown -> {
-                                    exitEditing(false)
-                                    focusManager.moveFocus(FocusDirection.Down)
-                                    true
-                                }
-                                else -> false
-                            }
-                        } else false
-                    }
-            )
-        }
-    }
+    TvDelayedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = placeholder,
+        isPassword = isPassword
+    )
 }
 
 @Composable
@@ -1416,18 +1189,9 @@ private fun CategoryItem(
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(bg)
-            .onFocusChanged { focused = it.isFocused }
-            .onKeyEvent { e ->
-                if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
-                    onClick()
-                    true
-                } else false
-            }
-            .focusable()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
+            .tvClickable(
+                onClick = onClick,
+                onFocusChanged = { focused = it }
             )
             .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {

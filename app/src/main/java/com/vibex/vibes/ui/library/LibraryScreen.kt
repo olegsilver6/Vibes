@@ -56,7 +56,7 @@ import com.vibex.vibes.ui.components.LocalIsScrolling
 import com.vibex.vibes.ui.components.PosterMediaCard
 import com.vibex.vibes.ui.components.frostedModalSurface
 import com.vibex.vibes.ui.components.rememberImdbTitleRating
-import com.vibex.vibes.ui.components.rememberVerticalBringIntoViewSpec
+import com.vibex.vibes.ui.components.rememberTvGridScrollController
 import com.vibex.vibes.ui.theme.VibesColors
 import com.vibex.vibes.ui.util.FormatUtils
 import kotlinx.coroutines.delay
@@ -111,20 +111,17 @@ fun LibraryScreen(
     }
 
     val gridState = rememberLazyGridState()
-    val scrollState = remember(mode) {
-        object {
-            var pinToTop = true
-            var lastGridRow = -1
-            var allowVerticalScroll = true
-        }
-    }
+    val scrollController = rememberTvGridScrollController(
+        gridState = gridState,
+        key = mode,
+        centerFraction = 0.50f
+    )
 
     DisposableEffect(mode, hasItems) {
         onRegisterMoveDown(
             if (hasItems) {
                 {
-                    scrollState.pinToTop = true
-                    scrollState.allowVerticalScroll = true
+                    scrollController.pinHeaderToTop()
                     if (!runCatching { contentFocusRequester.requestFocus() }.isSuccess) {
                         scope.launch {
                             gridState.animateScrollToItem(0)
@@ -138,44 +135,6 @@ fun LibraryScreen(
         )
         onDispose { onRegisterMoveDown(null) }
     }
-
-    val markGridItemFocused: (Int) -> Unit = { gridItemIndex ->
-        val row = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == gridItemIndex }?.row ?: gridItemIndex
-        scrollState.pinToTop = row <= 1
-        if (row != scrollState.lastGridRow) {
-            scrollState.lastGridRow = row
-            scrollState.allowVerticalScroll = true
-        }
-    }
-
-    val verticalScrollKeysModifier = Modifier.onPreviewKeyEvent { e ->
-        if (e.type == KeyEventType.KeyDown) {
-            when (e.key) {
-                Key.DirectionUp, Key.DirectionDown, Key.PageUp, Key.PageDown ->
-                    scrollState.allowVerticalScroll = true
-                Key.DirectionLeft, Key.DirectionRight ->
-                    scrollState.allowVerticalScroll = false
-                else -> Unit
-            }
-        }
-        false
-    }
-
-    val verticalSpec = rememberVerticalBringIntoViewSpec(
-        centerFraction = 0.50f,
-        shouldPinToTop = { scrollState.pinToTop },
-        isAtTop = { gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0 },
-        topScrollRemainingPx = {
-            if (gridState.firstVisibleItemIndex == 0) {
-                gridState.firstVisibleItemScrollOffset.toFloat()
-            } else {
-                val avgSize = gridState.layoutInfo.visibleItemsInfo
-                    .firstOrNull()?.size?.height?.takeIf { it > 0 } ?: 260
-                (gridState.firstVisibleItemIndex * avgSize + gridState.firstVisibleItemScrollOffset).toFloat()
-            }
-        },
-        allowVerticalScroll = { scrollState.allowVerticalScroll }
-    )
 
     val headerContent: @Composable () -> Unit = {
         Row(
@@ -210,11 +169,7 @@ fun LibraryScreen(
                         .focusRequester(clearButtonFocus)
                         .focusProperties { up = navFocusRequester }
                         .onFocusChanged {
-                            if (it.isFocused) {
-                                scrollState.pinToTop = true
-                                scrollState.lastGridRow = 0
-                                scrollState.allowVerticalScroll = true
-                            }
+                            if (it.isFocused) scrollController.pinHeaderToTop()
                         }
                 )
             }
@@ -243,7 +198,7 @@ fun LibraryScreen(
             }
         } else {
             CompositionLocalProvider(
-                LocalBringIntoViewSpec provides verticalSpec,
+                LocalBringIntoViewSpec provides scrollController.verticalSpec,
                 LocalIsScrolling provides { gridState.isScrollInProgress }
             ) {
                 LazyVerticalGrid(
@@ -254,7 +209,7 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(22.dp),
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(verticalScrollKeysModifier)
+                        .then(scrollController.previewKeysModifier)
                 ) {
                     item(
                         key = "library_header",
@@ -274,10 +229,9 @@ fun LibraryScreen(
                             PosterMediaCard(
                                 title = fav.title,
                                 posterUrl = app.tmdbClient.imageUrlSync(fav.posterPath, "w342", settings.tmdbProxyUrl),
-                                rating = fav.rating,
                                 imdbRating = imdbRating,
                                 year = fav.year,
-                                onFocused = { markGridItemFocused(idx + 1) },
+                                onFocused = { scrollController.markGridItemFocused(idx + 1) },
                                 onClick = { onOpenDetails(fav.mediaType, fav.tmdbId) },
                                 modifier = if (idx == 0) {
                                     Modifier.focusRequester(contentFocusRequester)
@@ -298,10 +252,9 @@ fun LibraryScreen(
                             PosterMediaCard(
                                 title = item.title,
                                 posterUrl = app.tmdbClient.imageUrlSync(item.posterPath, "w342", settings.tmdbProxyUrl),
-                                rating = item.rating,
                                 imdbRating = imdbRating,
                                 year = meta,
-                                onFocused = { markGridItemFocused(idx + 1) },
+                                onFocused = { scrollController.markGridItemFocused(idx + 1) },
                                 onClick = { onOpenDetails(item.mediaType, item.tmdbId) },
                                 modifier = if (idx == 0) {
                                     Modifier.focusRequester(contentFocusRequester)

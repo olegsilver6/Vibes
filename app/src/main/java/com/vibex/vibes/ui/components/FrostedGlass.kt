@@ -355,13 +355,7 @@ fun Modifier.flatBlurGlass(
             .drawWithCache {
                 val totalSize = size
                 val outline = shape.createOutline(totalSize, layoutDirection, this)
-                val clipPath = Path().apply {
-                    when (outline) {
-                        is Outline.Rectangle -> addRect(outline.rect)
-                        is Outline.Rounded -> addRoundRect(outline.roundRect)
-                        is Outline.Generic -> addPath(outline.path)
-                    }
-                }
+                val clipPath = outlineToPath(outline)
                 val radiusPx = blurRadius.toPx().coerceAtLeast(1f)
                 val scaleFactor = downscale.coerceAtLeast(1f)
                 val invScale = 1f / scaleFactor
@@ -398,20 +392,16 @@ fun Modifier.flatBlurGlass(
                         return@onDrawBehind
                     }
                     if (positioned && smallW > 0 && smallH > 0 && source.layer.size.width > 0 && source.layer.size.height > 0) {
-                        pillLayer.renderEffect = blurEffect
-                        pillLayer.clip = true
-                        val origin = source.originInRoot
-                        pillLayer.record(size = IntSize(smallW, smallH)) {
-                            drawRect(color = Color.Black)
-                            scale(scaleX = invScale, scaleY = invScale, pivot = Offset.Zero) {
-                                translate(
-                                    left = -(pos.x - origin.x),
-                                    top = -(pos.y - origin.y)
-                                ) {
-                                    drawLayer(source.layer)
-                                }
-                            }
-                        }
+                        recordBlurredBackdrop(
+                            drawScope = this,
+                            pillLayer = pillLayer,
+                            source = source,
+                            blurEffect = blurEffect,
+                            smallW = smallW,
+                            smallH = smallH,
+                            invScale = invScale,
+                            pos = pos
+                        )
                         clipPath(clipPath) {
                             scale(scaleX = scaleFactor, scaleY = scaleFactor, pivot = Offset.Zero) {
                                 drawLayer(pillLayer)
@@ -447,13 +437,7 @@ fun Modifier.flatBlurGlass(
             val outY = outsetY.toPx()
             val totalSize = Size(size.width + outX * 2f, size.height + outY * 2f)
             val outline = shape.createOutline(totalSize, layoutDirection, this)
-            val clipPath = Path().apply {
-                when (outline) {
-                    is Outline.Rectangle -> addRect(outline.rect)
-                    is Outline.Rounded -> addRoundRect(outline.roundRect)
-                    is Outline.Generic -> addPath(outline.path)
-                }
-            }
+            val clipPath = outlineToPath(outline)
             val radiusPx = blurRadius.toPx().coerceAtLeast(1f)
             val scaleFactor = downscale.coerceAtLeast(1f)
             val invScale = 1f / scaleFactor
@@ -464,21 +448,18 @@ fun Modifier.flatBlurGlass(
 
             onDrawBehind {
                 if (positioned && smallW > 0 && smallH > 0 && source.layer.size.width > 0 && source.layer.size.height > 0) {
-                    pillLayer.renderEffect = blurEffect
-                    pillLayer.clip = true
-                    val origin = source.originInRoot
-                    val pos = posInRoot
-                    pillLayer.record(size = IntSize(smallW, smallH)) {
-                        drawRect(color = Color.Black)
-                        scale(scaleX = invScale, scaleY = invScale, pivot = Offset.Zero) {
-                            translate(
-                                left = -(pos.x - outX - origin.x),
-                                top = -(pos.y - outY - origin.y)
-                            ) {
-                                drawLayer(source.layer)
-                            }
-                        }
-                    }
+                    recordBlurredBackdrop(
+                        drawScope = this,
+                        pillLayer = pillLayer,
+                        source = source,
+                        blurEffect = blurEffect,
+                        smallW = smallW,
+                        smallH = smallH,
+                        invScale = invScale,
+                        pos = posInRoot,
+                        outX = outX,
+                        outY = outY
+                    )
                     translate(left = -outX, top = -outY) {
                         clipPath(clipPath) {
                             scale(scaleX = scaleFactor, scaleY = scaleFactor, pivot = Offset.Zero) {
@@ -495,6 +476,46 @@ fun Modifier.flatBlurGlass(
                 }
             }
         }
+}
+
+private fun outlineToPath(outline: Outline): Path = Path().apply {
+    when (outline) {
+        is Outline.Rectangle -> addRect(outline.rect)
+        is Outline.Rounded -> addRoundRect(outline.roundRect)
+        is Outline.Generic -> addPath(outline.path)
+    }
+}
+
+private fun recordBlurredBackdrop(
+    drawScope: androidx.compose.ui.graphics.drawscope.DrawScope,
+    pillLayer: GraphicsLayer,
+    source: BackdropBlurSource,
+    blurEffect: BlurEffect,
+    smallW: Int,
+    smallH: Int,
+    invScale: Float,
+    pos: Offset,
+    outX: Float = 0f,
+    outY: Float = 0f
+) {
+    pillLayer.renderEffect = blurEffect
+    pillLayer.clip = true
+    val origin = source.originInRoot
+    pillLayer.record(
+        density = drawScope,
+        layoutDirection = drawScope.layoutDirection,
+        size = IntSize(smallW, smallH)
+    ) {
+        drawRect(color = Color.Black)
+        scale(scaleX = invScale, scaleY = invScale, pivot = Offset.Zero) {
+            translate(
+                left = -(pos.x - outX - origin.x),
+                top = -(pos.y - outY - origin.y)
+            ) {
+                drawLayer(source.layer)
+            }
+        }
+    }
 }
 
 private fun bakeModalBackdrop(

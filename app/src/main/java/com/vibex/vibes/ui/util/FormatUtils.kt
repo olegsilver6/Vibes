@@ -17,6 +17,12 @@ object FormatUtils {
         }
     }
 
+    fun formatMb(bytes: Long): String {
+        if (bytes <= 0L) return ""
+        val mb = bytes / (1024.0 * 1024.0)
+        return String.format(Locale.US, "%.1f МБ", mb)
+    }
+
     fun formatSpeedMbps(mbps: Double): String =
         String.format(Locale.US, "%.1f Мбит/с", mbps.coerceAtLeast(0.0))
 

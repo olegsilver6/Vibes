@@ -138,6 +138,10 @@ import com.vibex.vibes.ui.components.LocalIsScrolling
 import com.vibex.vibes.ui.components.PillShape
 import com.vibex.vibes.ui.components.PlaceholderPainter
 import com.vibex.vibes.ui.components.PosterMediaCard
+import com.vibex.vibes.ui.components.ScrollableFrostedModal
+import com.vibex.vibes.ui.components.VignettedBackdropLayer
+import com.vibex.vibes.ui.components.tvClickable
+import com.vibex.vibes.ui.components.tvFocusScale
 import com.vibex.vibes.ui.components.SHARED_BACKDROP_HEIGHT
 import com.vibex.vibes.ui.components.SHARED_BACKDROP_H_COLORS
 import com.vibex.vibes.ui.components.SHARED_BACKDROP_H_STOPS
@@ -893,7 +897,6 @@ fun DetailsScreen(
                                 PosterMediaCard(
                                     title = rel.displayTitle,
                                     posterUrl = vm.imageUrl(rel.posterPath, "w342"),
-                                    rating = rel.voteAverage,
                                     imdbRating = relImdb,
                                     year = rel.year,
                                     onFocused = {
@@ -955,120 +958,24 @@ private fun OverviewDialog(
     overview: String,
     onDismiss: () -> Unit
 ) {
-    val closeFocus = remember { FocusRequester() }
-    val textScroll = rememberScrollState()
-    val scope = rememberCoroutineScope()
-    val scrollStepPx = with(LocalDensity.current) { 96.dp.toPx() }
-
-    FrostedModalOverlay(
-        onDismiss = onDismiss,
-        initialFocusRequester = closeFocus
-    ) {
-        Column(
+    ScrollableFrostedModal(
+        title = title,
+        subtitle = metaLine,
+        maxWidth = 680.dp,
+        maxHeight = 520.dp,
+        showHeaderDivider = false,
+        onDismiss = onDismiss
+    ) { textScroll ->
+        Text(
+            text = overview,
+            color = VibesColors.TextEmphasis,
+            fontSize = 14.5.sp,
+            lineHeight = 23.sp,
             modifier = Modifier
-                .widthIn(max = 680.dp)
-                .heightIn(max = 520.dp)
-                .padding(horizontal = 32.dp)
-                .frostedModalSurface(RoundedCornerShape(20.dp))
-                .onPreviewKeyEvent { e ->
-                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    val isRepeat = e.nativeKeyEvent.repeatCount > 0
-                    val pageStepPx = (textScroll.viewportSize * 0.8f).coerceAtLeast(scrollStepPx)
-                    when (e.key) {
-                        Key.DirectionDown -> {
-                            if (textScroll.canScrollForward) {
-                                scope.launch {
-                                    if (isRepeat) textScroll.scrollBy(scrollStepPx)
-                                    else textScroll.animateScrollBy(scrollStepPx)
-                                }
-                                true
-                            } else false
-                        }
-                        Key.DirectionUp -> {
-                            if (textScroll.canScrollBackward) {
-                                scope.launch {
-                                    if (isRepeat) textScroll.scrollBy(-scrollStepPx)
-                                    else textScroll.animateScrollBy(-scrollStepPx)
-                                }
-                                true
-                            } else false
-                        }
-                        Key.PageDown, Key.ChannelDown -> {
-                            if (textScroll.canScrollForward) {
-                                scope.launch { textScroll.animateScrollBy(pageStepPx) }
-                                true
-                            } else false
-                        }
-                        Key.PageUp, Key.ChannelUp -> {
-                            if (textScroll.canScrollBackward) {
-                                scope.launch { textScroll.animateScrollBy(-pageStepPx) }
-                                true
-                            } else false
-                        }
-                        else -> false
-                    }
-                }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {}
-                )
-                .padding(28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = title,
-                color = VibesColors.TextPrimary,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (metaLine.isNotBlank()) {
-                Text(
-                    text = metaLine,
-                    color = VibesColors.TextSecondary,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .fillMaxWidth()
-            ) {
-                Text(
-                    text = overview,
-                    color = VibesColors.TextEmphasis,
-                    fontSize = 14.5.sp,
-                    lineHeight = 23.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(textScroll)
-                        .padding(end = if (textScroll.isScrollableNow) 14.dp else 0.dp)
-                )
-                VerticalScrollIndicator(scrollState = textScroll)
-            }
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (textScroll.isScrollableNow) "▲▼ Прокрутка" else "",
-                    color = VibesColors.TextMuted,
-                    fontSize = 11.5.sp
-                )
-                GlassActionButton(
-                    text = "Закрыть",
-                    primary = true,
-                    onClick = onDismiss,
-                    modifier = Modifier.focusRequester(closeFocus)
-                )
-            }
-        }
+                .fillMaxWidth()
+                .verticalScroll(textScroll)
+                .padding(end = if (textScroll.isScrollableNow) 14.dp else 0.dp)
+        )
     }
 }
 
@@ -1077,70 +984,11 @@ private fun DetailsBackdropLayer(
     mediaKey: String,
     backdropUrl: String?
 ) {
-    val ctx = LocalContext.current
-    val initialCached = remember(mediaKey) { SharedBackdropCache.getForMedia(mediaKey) }
-    var bakedBitmap by remember(mediaKey) { mutableStateOf<ImageBitmap?>(initialCached?.bitmap) }
-    var displayedUrl by remember(mediaKey) { mutableStateOf<String?>(initialCached?.url) }
-
-    DisposableEffect(mediaKey) {
-        onDispose {
-            bakedBitmap = null
-            displayedUrl = null
-        }
-    }
-
-    LaunchedEffect(mediaKey, backdropUrl) {
-        if (backdropUrl.isNullOrBlank()) return@LaunchedEffect
-        if (backdropUrl == displayedUrl && bakedBitmap != null) return@LaunchedEffect
-        val cached = SharedBackdropCache.getForUrl(backdropUrl)
-        if (cached != null) {
-            bakedBitmap = cached.bitmap
-            displayedUrl = cached.url
-            return@LaunchedEffect
-        }
-        val req = ImageRequest.Builder(ctx)
-            .data(backdropUrl)
-            .size(1280, 720)
-            .bitmapConfig(Bitmap.Config.ARGB_8888)
-            .memoryCachePolicy(CachePolicy.DISABLED)
-            .allowHardware(false)
-            .build()
-        val result = ctx.imageLoader.execute(req)
-        if (result is SuccessResult) {
-            val srcBitmap = (result.drawable as? BitmapDrawable)?.bitmap ?: return@LaunchedEffect
-            val baked = withContext(Dispatchers.Default) {
-                try {
-                    bakeVignettedBackdrop(
-                        src = srcBitmap,
-                        outW = SHARED_BACKDROP_WIDTH,
-                        outH = SHARED_BACKDROP_HEIGHT,
-                        hColors = SHARED_BACKDROP_H_COLORS,
-                        hStops = SHARED_BACKDROP_H_STOPS,
-                        vColors = SHARED_BACKDROP_V_COLORS,
-                        vStops = SHARED_BACKDROP_V_STOPS
-                    )
-                } finally {
-                    if (!srcBitmap.isRecycled) srcBitmap.recycle()
-                }
-            }
-            SharedBackdropCache.put(mediaKey, backdropUrl, baked)
-            bakedBitmap = baked
-            displayedUrl = backdropUrl
-        }
-    }
-
-    val bmp = bakedBitmap
-    if (bmp != null) {
-        Image(
-            bitmap = bmp,
-            contentDescription = null,
-            contentScale = ContentScale.FillBounds,
-            filterQuality = FilterQuality.Low,
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.86f)
-        )
-    }
+    VignettedBackdropLayer(
+        mediaKey = mediaKey,
+        backdropUrl = backdropUrl,
+        crossfade = false
+    )
 }
 
 @Composable
@@ -1152,13 +1000,6 @@ private fun SeasonTab(
     modifier: Modifier = Modifier
 ) {
     var focused by remember { mutableStateOf(false) }
-    var scaleAnim by remember { mutableStateOf<Animatable<Float, AnimationVector1D>?>(null) }
-    val activeScale = scaleAnim
-    if (activeScale != null) {
-        LaunchedEffect(focused) {
-            activeScale.animateTo(if (focused) 1.03f else 1f, animationSpec = SeasonTabScaleSpec)
-        }
-    }
     val fg = when {
         focused -> VibesColors.Obsidian
         selected -> VibesColors.TextPrimary
@@ -1172,30 +1013,14 @@ private fun SeasonTab(
 
     Box(
         modifier = modifier
-            .graphicsLayer {
-                val s = scaleAnim?.value ?: 1f
-                scaleX = s
-                scaleY = s
-            }
+            .tvFocusScale(focused = focused, focusedScale = 1.03f, animationSpec = SeasonTabScaleSpec)
             .then(surfaceModifier)
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) {
-                    if (scaleAnim == null) scaleAnim = Animatable(1f)
-                    onFocused()
+            .tvClickable(
+                onClick = onClick,
+                onFocusChanged = { isFocused ->
+                    focused = isFocused
+                    if (isFocused) onFocused()
                 }
-            }
-            .onKeyEvent { e ->
-                if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
-                    onClick()
-                    true
-                } else false
-            }
-            .focusable()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
             )
             .padding(horizontal = 16.dp, vertical = 7.dp)
     ) {
@@ -1223,13 +1048,6 @@ private fun EpisodeCard(
 ) {
     val context = LocalContext.current
     var focused by remember { mutableStateOf(false) }
-    var scaleAnim by remember { mutableStateOf<Animatable<Float, AnimationVector1D>?>(null) }
-    val activeScale = scaleAnim
-    if (activeScale != null) {
-        LaunchedEffect(focused) {
-            activeScale.animateTo(if (focused) 1.035f else 1f, animationSpec = CardScaleSpec)
-        }
-    }
     val imageRequest = remember(stillUrl) {
         stillUrl?.takeIf { it.isNotBlank() }?.let { url ->
             ImageRequest.Builder(context)
@@ -1246,29 +1064,13 @@ private fun EpisodeCard(
         modifier = modifier
             .width(228.dp)
             .zIndex(if (focused) 1f else 0f)
-            .graphicsLayer {
-                val s = scaleAnim?.value ?: 1f
-                scaleX = s
-                scaleY = s
-            }
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) {
-                    if (scaleAnim == null) scaleAnim = Animatable(1f)
-                    onFocused()
+            .tvFocusScale(focused = focused, focusedScale = 1.035f, animationSpec = CardScaleSpec)
+            .tvClickable(
+                onClick = onClick,
+                onFocusChanged = { isFocused ->
+                    focused = isFocused
+                    if (isFocused) onFocused()
                 }
-            }
-            .onKeyEvent { e ->
-                if (e.type == KeyEventType.KeyUp && (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter)) {
-                    onClick()
-                    true
-                } else false
-            }
-            .focusable()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
             ),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
@@ -1358,13 +1160,6 @@ private fun CastMemberCard(
 ) {
     val context = LocalContext.current
     var focused by remember { mutableStateOf(false) }
-    var scaleAnim by remember { mutableStateOf<Animatable<Float, AnimationVector1D>?>(null) }
-    val activeScale = scaleAnim
-    if (activeScale != null) {
-        LaunchedEffect(focused) {
-            activeScale.animateTo(if (focused) 1.07f else 1f, animationSpec = CardScaleSpec)
-        }
-    }
     val photoReq = remember(photoUrl) {
         photoUrl?.takeIf { it.isNotBlank() }?.let { url ->
             ImageRequest.Builder(context)
@@ -1382,17 +1177,10 @@ private fun CastMemberCard(
             .width(96.dp)
             .height(126.dp)
             .zIndex(if (focused) 1f else 0f)
-            .graphicsLayer {
-                val s = scaleAnim?.value ?: 1f
-                scaleX = s
-                scaleY = s
-            }
+            .tvFocusScale(focused = focused, focusedScale = 1.07f, animationSpec = CardScaleSpec)
             .onFocusChanged {
                 focused = it.isFocused
-                if (it.isFocused) {
-                    if (scaleAnim == null) scaleAnim = Animatable(1f)
-                    onFocused()
-                }
+                if (it.isFocused) onFocused()
             }
             .focusable(),
         horizontalAlignment = Alignment.CenterHorizontally,
