@@ -2,6 +2,7 @@ package com.vibex.vibes.data.settings
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -14,6 +15,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -141,11 +145,100 @@ class SettingsRepository(private val context: Context) {
 
     private val cacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    @Volatile
-    private var cachedSettings: AppSettings? = null
+    private val _settings = MutableStateFlow<AppSettings?>(null)
+    private val rawSettingsFlow: Flow<AppSettings> = context.dataStore.data
+        .map(::mapPreferences)
+        .distinctUntilChanged()
 
-    val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
-        AppSettings(
+    val settings: Flow<AppSettings> = _settings.filterNotNull()
+
+    init {
+        cacheScope.launch {
+            rawSettingsFlow.collect { _settings.value = it }
+        }
+    }
+
+    suspend fun current(): AppSettings =
+        _settings.value ?: rawSettingsFlow.first().also { _settings.compareAndSet(null, it) }
+
+    private suspend fun editSettings(block: (MutablePreferences) -> Unit) {
+        val updated = context.dataStore.edit(block)
+        _settings.value = mapPreferences(updated)
+    }
+
+    suspend fun setMaxQuality(quality: Int) = editSettings {
+        it[Keys.MAX_QUALITY] = quality
+    }
+
+    suspend fun setHdrEnabled(enabled: Boolean) = editSettings {
+        it[Keys.HDR_ENABLED] = enabled
+    }
+
+    suspend fun setSubtitleSize(size: SubtitleSize) = editSettings {
+        it[Keys.SUBTITLE_SIZE] = size.name
+    }
+
+    suspend fun setSubtitleColor(color: SubtitleColor) = editSettings {
+        it[Keys.SUBTITLE_COLOR] = color.name
+    }
+
+    suspend fun setTorrServerCacheMb(mb: Int) = editSettings {
+        it[Keys.TS_CACHE_MB] = mb
+    }
+
+    suspend fun setTorrServerConnectionsLimit(limit: Int) = editSettings {
+        it[Keys.TS_CONNECTIONS_LIMIT] = limit
+    }
+
+    suspend fun setTorrServerMode(mode: TorrServerMode) = editSettings {
+        it[Keys.TS_MODE] = mode.name
+    }
+
+    suspend fun setTorrServerExternalConfig(url: String, user: String, pass: String) {
+        val normalizedUrl = TorrServerClient.normalizeBaseUrl(url)
+        val trimmedUser = user.trim()
+        editSettings {
+            it[Keys.TS_EXTERNAL_URL] = normalizedUrl
+            it[Keys.TS_EXTERNAL_USER] = trimmedUser
+            it[Keys.TS_EXTERNAL_PASS] = pass
+        }
+    }
+
+    suspend fun setTorrentSizePreset(preset: TorrentSizePreset) = editSettings {
+        it[Keys.TORRENT_SIZE_PRESET] = preset.name
+    }
+
+    suspend fun setAudioPreference(pref: AudioPreference) = editSettings {
+        it[Keys.AUDIO_PREFERENCE] = pref.name
+    }
+
+    suspend fun setJacRedUrl(url: String) {
+        val cleaned = url.trim().trimEnd('/').ifEmpty { AppSettings.DEFAULT_JACRED_URL }
+        editSettings { it[Keys.JACRED_URL] = cleaned }
+    }
+
+    suspend fun setTmdbProxyUrl(url: String) {
+        val cleaned = url.trim().trimEnd('/')
+        editSettings { it[Keys.TMDB_PROXY_URL] = cleaned }
+    }
+
+    suspend fun setCatalogFilterMode(mode: CatalogFilterMode) = editSettings {
+        it[Keys.CATALOG_FILTER_MODE] = mode.name
+    }
+
+    suspend fun setShowRatings(show: Boolean) = editSettings {
+        it[Keys.SHOW_RATINGS] = show
+    }
+
+    suspend fun lastUpdateCheckMs(): Long =
+        context.dataStore.data.first()[Keys.LAST_UPDATE_CHECK_MS] ?: 0L
+
+    suspend fun setLastUpdateCheckMs(timestampMs: Long) {
+        context.dataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = timestampMs }
+    }
+
+    companion object {
+        internal fun mapPreferences(prefs: Preferences): AppSettings = AppSettings(
             maxQuality = prefs[Keys.MAX_QUALITY] ?: 2160,
             hdrEnabled = prefs[Keys.HDR_ENABLED] ?: true,
             subtitleSize = SubtitleSize.fromName(prefs[Keys.SUBTITLE_SIZE]),
@@ -163,103 +256,6 @@ class SettingsRepository(private val context: Context) {
             tmdbProxyUrl = prefs[Keys.TMDB_PROXY_URL]?.trim()?.trimEnd('/') ?: "",
             catalogFilterMode = CatalogFilterMode.fromName(prefs[Keys.CATALOG_FILTER_MODE]),
             showRatings = prefs[Keys.SHOW_RATINGS] ?: true
-        ).also { cachedSettings = it }
-    }
-
-    init {
-        cacheScope.launch {
-            settings.collect { cachedSettings = it }
-        }
-    }
-
-    suspend fun current(): AppSettings = cachedSettings ?: settings.first().also { cachedSettings = it }
-
-    suspend fun setMaxQuality(quality: Int) {
-        cachedSettings = current().copy(maxQuality = quality)
-        context.dataStore.edit { it[Keys.MAX_QUALITY] = quality }
-    }
-
-    suspend fun setHdrEnabled(enabled: Boolean) {
-        cachedSettings = current().copy(hdrEnabled = enabled)
-        context.dataStore.edit { it[Keys.HDR_ENABLED] = enabled }
-    }
-
-    suspend fun setSubtitleSize(size: SubtitleSize) {
-        cachedSettings = current().copy(subtitleSize = size)
-        context.dataStore.edit { it[Keys.SUBTITLE_SIZE] = size.name }
-    }
-
-    suspend fun setSubtitleColor(color: SubtitleColor) {
-        cachedSettings = current().copy(subtitleColor = color)
-        context.dataStore.edit { it[Keys.SUBTITLE_COLOR] = color.name }
-    }
-
-    suspend fun setTorrServerCacheMb(mb: Int) {
-        cachedSettings = current().copy(torrServerCacheMb = mb)
-        context.dataStore.edit { it[Keys.TS_CACHE_MB] = mb }
-    }
-
-    suspend fun setTorrServerConnectionsLimit(limit: Int) {
-        cachedSettings = current().copy(torrServerConnectionsLimit = limit)
-        context.dataStore.edit { it[Keys.TS_CONNECTIONS_LIMIT] = limit }
-    }
-
-    suspend fun setTorrServerMode(mode: TorrServerMode) {
-        cachedSettings = current().copy(torrServerMode = mode)
-        context.dataStore.edit { it[Keys.TS_MODE] = mode.name }
-    }
-
-    suspend fun setTorrServerExternalConfig(url: String, user: String, pass: String) {
-        val normalizedUrl = TorrServerClient.normalizeBaseUrl(url)
-        val trimmedUser = user.trim()
-        cachedSettings = current().copy(
-            torrServerExternalUrl = normalizedUrl,
-            torrServerExternalUser = trimmedUser,
-            torrServerExternalPass = pass
         )
-        context.dataStore.edit {
-            it[Keys.TS_EXTERNAL_URL] = normalizedUrl
-            it[Keys.TS_EXTERNAL_USER] = trimmedUser
-            it[Keys.TS_EXTERNAL_PASS] = pass
-        }
-    }
-
-    suspend fun setTorrentSizePreset(preset: TorrentSizePreset) {
-        cachedSettings = current().copy(torrentSizePreset = preset)
-        context.dataStore.edit { it[Keys.TORRENT_SIZE_PRESET] = preset.name }
-    }
-
-    suspend fun setAudioPreference(pref: AudioPreference) {
-        cachedSettings = current().copy(audioPreference = pref)
-        context.dataStore.edit { it[Keys.AUDIO_PREFERENCE] = pref.name }
-    }
-
-    suspend fun setJacRedUrl(url: String) {
-        val cleaned = url.trim().trimEnd('/').ifEmpty { AppSettings.DEFAULT_JACRED_URL }
-        cachedSettings = current().copy(jacRedUrl = cleaned)
-        context.dataStore.edit { it[Keys.JACRED_URL] = cleaned }
-    }
-
-    suspend fun setTmdbProxyUrl(url: String) {
-        val cleaned = url.trim().trimEnd('/')
-        cachedSettings = current().copy(tmdbProxyUrl = cleaned)
-        context.dataStore.edit { it[Keys.TMDB_PROXY_URL] = cleaned }
-    }
-
-    suspend fun setCatalogFilterMode(mode: CatalogFilterMode) {
-        cachedSettings = current().copy(catalogFilterMode = mode)
-        context.dataStore.edit { it[Keys.CATALOG_FILTER_MODE] = mode.name }
-    }
-
-    suspend fun setShowRatings(show: Boolean) {
-        cachedSettings = current().copy(showRatings = show)
-        context.dataStore.edit { it[Keys.SHOW_RATINGS] = show }
-    }
-
-    suspend fun lastUpdateCheckMs(): Long =
-        context.dataStore.data.first()[Keys.LAST_UPDATE_CHECK_MS] ?: 0L
-
-    suspend fun setLastUpdateCheckMs(timestampMs: Long) {
-        context.dataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = timestampMs }
     }
 }

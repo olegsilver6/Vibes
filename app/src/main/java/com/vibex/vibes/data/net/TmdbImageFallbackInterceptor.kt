@@ -37,7 +37,6 @@ class TmdbImageFallbackInterceptor(
 
         val orderedIndices = (0 until mirrors.size).map { (startIdx + it) % mirrors.size }
         var lastError: IOException? = null
-        var lastResponse: Response? = null
 
         for (i in orderedIndices) {
             val host = mirrors[i]
@@ -57,14 +56,19 @@ class TmdbImageFallbackInterceptor(
                     return resp
                 }
                 val code = resp.code
+                val isNonFailoverClientError = code == 404 ||
+                    (code in 400..499 && code != 403 && code != 408 && code != 429)
+                if (isNonFailoverClientError) {
+                    if (i == 0) {
+                        consecutivePrimaryFailures.set(0)
+                    }
+                    return resp
+                }
                 runCatching {
                     Log.w(TAG, "HTTP $code from $host for ${original.url.encodedPath}")
                 }
                 if (i == 0) onPrimaryFailure()
-                lastResponse?.close()
-                lastResponse = resp
                 resp.close()
-                lastResponse = null
                 lastError = IOException("HTTP $code from $host")
             } catch (e: IOException) {
                 runCatching {

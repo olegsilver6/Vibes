@@ -7,13 +7,15 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import com.vibex.vibes.data.settings.AppSettings
 import com.vibex.vibes.ui.navigation.VibesNavHost
 import com.vibex.vibes.ui.theme.LocalShowRatings
 import com.vibex.vibes.ui.theme.VibesTheme
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -22,12 +24,15 @@ class MainActivity : ComponentActivity() {
         hideSystemBars()
 
         val app = application as VibesApp
-        app.torrServerManager.startService()
 
         setContent {
-            val settings by app.settingsRepository.settings.collectAsState(initial = AppSettings())
+            val showRatings by remember(app) {
+                app.settingsRepository.settings
+                    .map { it.showRatings }
+                    .distinctUntilChanged()
+            }.collectAsState(initial = true)
             VibesTheme {
-                CompositionLocalProvider(LocalShowRatings provides settings.showRatings) {
+                CompositionLocalProvider(LocalShowRatings provides showRatings) {
                     VibesNavHost()
                 }
             }

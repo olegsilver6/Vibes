@@ -33,8 +33,11 @@ class TorrServerManager(
 
     private val _logs = MutableStateFlow<List<String>>(emptyList())
     val logs: StateFlow<List<String>> = _logs.asStateFlow()
+    private val logLock = Any()
+    private val logBuffer = ArrayDeque<String>(MAX_LOG_LINES)
 
     private val isPlaying = AtomicBoolean(false)
+    private val embeddedServiceStarted = AtomicBoolean(false)
     private var backgroundStopJob: Job? = null
 
     @Volatile
@@ -51,6 +54,7 @@ class TorrServerManager(
 
     suspend fun syncWithSettings() {
         val s = settingsRepository.current()
+        val prevMode = currentMode
         currentMode = s.torrServerMode
         if (s.torrServerMode == TorrServerMode.EXTERNAL) {
             client.configureExternal(
@@ -58,11 +62,15 @@ class TorrServerManager(
                 s.torrServerExternalUser,
                 s.torrServerExternalPass
             )
-            stopService()
+            if (embeddedServiceStarted.get() ||
+                (prevMode == TorrServerMode.EMBEDDED && _state.value is TorrServerState.Running)
+            ) {
+                stopService()
+            }
             testExternalConnection()
         } else {
             client.configureEmbedded()
-            if (_state.value is TorrServerState.Running || _state.value is TorrServerState.Error) {
+            if (prevMode == TorrServerMode.EXTERNAL || _state.value is TorrServerState.Error) {
                 _state.value = TorrServerState.Stopped
             }
             startService()
@@ -100,8 +108,15 @@ class TorrServerManager(
     }
 
     fun appendLog(line: String) {
-        val current = _logs.value
-        _logs.value = (current + line).takeLast(120)
+        synchronized(logLock) {
+            if (logBuffer.size >= MAX_LOG_LINES) {
+                logBuffer.removeFirst()
+            }
+            logBuffer.addLast(line)
+            if (_logs.subscriptionCount.value > 0) {
+                _logs.value = logBuffer.toList()
+            }
+        }
     }
 
     fun setPlayingActive(active: Boolean) {
@@ -121,6 +136,7 @@ class TorrServerManager(
         val intent = Intent(context, TorrServerService::class.java).apply {
             action = TorrServerService.ACTION_START
         }
+        embeddedServiceStarted.set(true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             context.startForegroundService(intent)
         } else {
@@ -131,6 +147,7 @@ class TorrServerManager(
     fun stopService() {
         backgroundStopJob?.cancel()
         backgroundStopJob = null
+        embeddedServiceStarted.set(false)
         val intent = Intent(context, TorrServerService::class.java).apply {
             action = TorrServerService.ACTION_STOP
         }
@@ -251,5 +268,9 @@ class TorrServerManager(
     suspend fun ensureDefaultSettingsFile(dataDir: File) {
         val s: AppSettings = settingsRepository.current()
         writeSettingsFile(dataDir, s.torrServerCacheMb, s.torrServerConnectionsLimit)
+    }
+
+    companion object {
+        private const val MAX_LOG_LINES = 120
     }
 }
