@@ -221,4 +221,40 @@ class EpisodeFileMatcherTest {
         assertTrue(match!!.confident)
         assertEquals(2, match.file.id)
     }
+
+    @Test
+    fun subtitleIndex_matchesLargeMultiSeasonPackWithParityToDirectSearch() {
+        val files = mutableListOf<TorrentFileStat>()
+        val videos = mutableListOf<Pair<TorrentFileStat, ParsedEpisode>>()
+        var id = 1
+        for (season in 1..4) {
+            for (ep in 1..25) {
+                val code = "S%02dE%02d".format(season, ep)
+                val video = TorrentFileStat(id++, "Show/$code/Show.$code.1080p.mkv", gb)
+                files.add(video)
+                videos.add(video to ParsedEpisode(season, ep))
+                files.add(TorrentFileStat(id++, "Show/Subs/Show.$code.rus.srt", 40_000L))
+                files.add(TorrentFileStat(id++, "Show/Subs/Show.$code.eng.srt", 38_000L))
+            }
+        }
+        // Unparsed subtitle that only matches by target base name
+        val specialVideo = videos.first().first
+        val unparsedSub = TorrentFileStat(id, "Show/Extras/Show.S01E01.1080p.commentary.srt", 12_000L)
+        files.add(unparsedSub)
+
+        val index = EpisodeFileMatcher.buildSubtitleIndex(files, fallbackSeason = 1)
+        for ((video, parsed) in videos) {
+            val expected = EpisodeFileMatcher.findExternalSubtitles(
+                files = files,
+                targetVideo = video,
+                isSerial = true,
+                targetSeason = parsed.season,
+                targetEpisode = parsed.episode
+            ).map { it.id }.toSet()
+            val actual = index.matchForEpisode(video, parsed.season, parsed.episode)
+                .map { it.id }.toSet()
+            assertEquals("Mismatch for $parsed", expected, actual)
+        }
+        assertTrue(index.matchForEpisode(specialVideo, 1, 1).any { it.id == unparsedSub.id })
+    }
 }

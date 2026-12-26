@@ -39,6 +39,9 @@ object TrackSelector {
     private val RE_FULL = Regex("""\bfull\b|полн""", RegexOption.IGNORE_CASE)
     private val RE_SDH = Regex("""sdh|hearing|глух|\bcc\b""", RegexOption.IGNORE_CASE)
     private val RE_DUB = Regex("""дубл|dub""", RegexOption.IGNORE_CASE)
+    private val RE_LANG_RUS = Regex("""(^|[^a-z])(rus|ru)([^a-z]|$)|russian|рус""")
+    private val RE_LANG_ENG = Regex("""(^|[^a-z])(eng|en)([^a-z]|$)|english|англ""")
+    private val RE_LANG_UKR = Regex("""(^|[^a-z])(ukr|uk)([^a-z]|$)|ukrainian|укр""")
 
     fun normVoice(title: String?): String =
         (title ?: "").lowercase()
@@ -68,9 +71,9 @@ object TrackSelector {
         if (code.length == 3 && code != "und") return code
         val text = (label ?: "").lowercase()
         return when {
-            Regex("""(^|[^a-z])(rus|ru)([^a-z]|$)|russian|рус""").containsMatchIn(text) -> "rus"
-            Regex("""(^|[^a-z])(eng|en)([^a-z]|$)|english|англ""").containsMatchIn(text) -> "eng"
-            Regex("""(^|[^a-z])(ukr|uk)([^a-z]|$)|ukrainian|укр""").containsMatchIn(text) -> "ukr"
+            RE_LANG_RUS.containsMatchIn(text) -> "rus"
+            RE_LANG_ENG.containsMatchIn(text) -> "eng"
+            RE_LANG_UKR.containsMatchIn(text) -> "ukr"
             else -> ""
         }
     }
@@ -103,10 +106,13 @@ object TrackSelector {
             wantedLang.isEmpty() || c.lang.isEmpty() || c.lang == wantedLang
 
         if (wantedVoice.isNotEmpty()) {
-            candidates.indexOfFirst { normVoice(it.voice.ifBlank { it.label }) == wantedVoice && langOk(it) }
-                .takeIf { it >= 0 }?.let { return it }
-            candidates.indexOfFirst { sameVoice(normVoice(it.voice.ifBlank { it.label }), wantedVoice) && langOk(it) }
-                .takeIf { it >= 0 }?.let { return it }
+            val normalizedVoices = candidates.map { normVoice(it.voice.ifBlank { it.label }) }
+            candidates.indices.firstOrNull { i ->
+                normalizedVoices[i] == wantedVoice && langOk(candidates[i])
+            }?.let { return it }
+            candidates.indices.firstOrNull { i ->
+                sameVoice(normalizedVoices[i], wantedVoice) && langOk(candidates[i])
+            }?.let { return it }
         }
 
         if (wantedLang.isNotEmpty()) {
@@ -128,21 +134,24 @@ object TrackSelector {
 
         val wantedLabel = normVoice(pref.subLabel)
         if (wantedLabel.isNotEmpty()) {
+            val normalizedLabels = candidates.map { normVoice(it.label) }
             val wantedKind = pref.subKind
             if (!wantedKind.isNullOrBlank()) {
-                candidates.indexOfFirst {
-                    it.lang == wantedLang && it.subKind == wantedKind && normVoice(it.label) == wantedLabel
-                }.takeIf { it >= 0 }?.let { return it }
-                candidates.indexOfFirst {
-                    it.lang == wantedLang && it.subKind == wantedKind && sameVoice(normVoice(it.label), wantedLabel)
-                }.takeIf { it >= 0 }?.let { return it }
+                candidates.indices.firstOrNull { i ->
+                    val c = candidates[i]
+                    c.lang == wantedLang && c.subKind == wantedKind && normalizedLabels[i] == wantedLabel
+                }?.let { return it }
+                candidates.indices.firstOrNull { i ->
+                    val c = candidates[i]
+                    c.lang == wantedLang && c.subKind == wantedKind && sameVoice(normalizedLabels[i], wantedLabel)
+                }?.let { return it }
             }
-            candidates.indexOfFirst {
-                it.lang == wantedLang && normVoice(it.label) == wantedLabel
-            }.takeIf { it >= 0 }?.let { return it }
-            candidates.indexOfFirst {
-                it.lang == wantedLang && sameVoice(normVoice(it.label), wantedLabel)
-            }.takeIf { it >= 0 }?.let { return it }
+            candidates.indices.firstOrNull { i ->
+                candidates[i].lang == wantedLang && normalizedLabels[i] == wantedLabel
+            }?.let { return it }
+            candidates.indices.firstOrNull { i ->
+                candidates[i].lang == wantedLang && sameVoice(normalizedLabels[i], wantedLabel)
+            }?.let { return it }
         }
 
         val kinds = listOf(pref.subKind ?: "full", "full", "sdh", "forced").distinct()

@@ -775,6 +775,7 @@ class AutoplayOrchestrator(
     companion object {
         private const val TAG = "AutoplayOrchestrator"
         private const val MIN_PRELOAD_READY_BYTES = 8L * 1024L * 1024L
+        private val RE_DOT_UNDERSCORE = Regex("[._]+")
 
         internal fun isPreloadSatisfied(preloadedBytes: Long, preloadSize: Long): Boolean {
             if (preloadSize <= 0L) return true
@@ -833,19 +834,18 @@ class AutoplayOrchestrator(
             }.awaitAll().toMap()
         }
 
+        val subIndex = EpisodeFileMatcher.buildSubtitleIndex(files, fallbackSeason = fallbackSeason)
         return parsedVideos.map { (vf, parsed) ->
             val seasonMap = seasonsData[parsed.season].orEmpty()
             val meta = seasonMap[parsed.episode]
             val fallbackTitle = EpisodeFileMatcher.baseName(vf.path)
-                .replace(Regex("[._]+"), " ")
+                .replace(RE_DOT_UNDERSCORE, " ")
                 .trim()
                 .ifBlank { "Серия ${parsed.episode}" }
-            val extSubs = EpisodeFileMatcher.findExternalSubtitles(
-                files = files,
+            val extSubs = subIndex.matchForEpisode(
                 targetVideo = vf,
-                isSerial = true,
-                targetSeason = parsed.season,
-                targetEpisode = parsed.episode
+                season = parsed.season,
+                episode = parsed.episode
             ).map { sf ->
                 val label = EpisodeFileMatcher.subtitleLabel(sf.path)
                 ExternalSubtitle(
@@ -854,7 +854,7 @@ class AutoplayOrchestrator(
                     lang = TrackSelector.detectLang(null, label)
                 )
             }
-            EpisodePlaylistItem(
+            val item = EpisodePlaylistItem(
                 season = parsed.season,
                 episode = parsed.episode,
                 title = meta?.first?.ifBlank { fallbackTitle } ?: fallbackTitle,
@@ -864,7 +864,9 @@ class AutoplayOrchestrator(
                 stillUrl = meta?.second,
                 externalSubtitles = extSubs
             )
-        }.sortedWith(compareBy({ it.season }, { it.episode }, { EpisodeFileMatcher.naturalKey(it.path).lowercase() }))
+            item to EpisodeFileMatcher.naturalKey(vf.path).lowercase()
+        }.sortedWith(compareBy({ it.first.season }, { it.first.episode }, { it.second }))
+            .map { it.first }
     }
 
     private suspend fun persistLaunchHistory(details: TmdbDetails, session: PlaybackSession) {

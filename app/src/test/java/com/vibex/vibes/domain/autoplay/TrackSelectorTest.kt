@@ -65,4 +65,13 @@ class TrackSelectorTest {
         )
         assertEquals(2, TrackSelector.pickSubtitleIndex(gotSubs, pref))
     }
+
+    @Test
+    fun detectLang_recognizesLanguagesFromTagAndLabel() {
+        assertEquals("rus", TrackSelector.detectLang("ru", "Track 1"))
+        assertEquals("rus", TrackSelector.detectLang(null, "Дубляж Русский"))
+        assertEquals("eng", TrackSelector.detectLang("und", "English SDH"))
+        assertEquals("ukr", TrackSelector.detectLang(null, "Українська доріжка"))
+        assertEquals("", TrackSelector.detectLang("und", "Track 99"))
+    }
 }

@@ -58,6 +58,42 @@ object EpisodeFileMatcher {
     private val RE_EP_RU = Regex("""(\d{1,3})\s*(?:серия|сер\.?|ep\.?|episode)""", RegexOption.IGNORE_CASE)
     private val RE_EP_PREFIX = Regex("""(?:ep|episode|e|серия)[.\s_-]*(\d{1,3})\b""", RegexOption.IGNORE_CASE)
     private val RE_LEADING_NUM = Regex("""^\s*(\d{1,3})(?:[.\s_-]|$)""")
+    private val RE_DIGITS = Regex("\\d+")
+    private val RE_WHITESPACE = Regex("""\s+""")
+    private val RE_SUB_RUS = Regex("""(^|[^a-z])(rus|russian|ru)([^a-z]|$)|рус""")
+    private val RE_SUB_ENG = Regex("""(^|[^a-z])(eng|english|en)([^a-z]|$)|англ""")
+    private val RE_SUB_UKR = Regex("""(^|[^a-z])(ukr|ukrainian|uk)([^a-z]|$)|укр""")
+
+    /**
+     * Pre-indexed subtitle lookup built in O(F) so playlist generation matches
+     * all episodes in O(E + F) instead of rescanning every file per episode.
+     */
+    class ExternalSubtitleIndex internal constructor(
+        private val byEpisode: Map<ParsedEpisode, List<TorrentFileStat>>,
+        private val unparsed: List<Pair<TorrentFileStat, String>>
+    ) {
+        fun matchForEpisode(
+            targetVideo: TorrentFileStat,
+            season: Int,
+            episode: Int
+        ): List<TorrentFileStat> {
+            if (byEpisode.isEmpty() && unparsed.isEmpty()) return emptyList()
+            val targetBase = baseName(targetVideo.path).lowercase()
+            val epMatches = byEpisode[ParsedEpisode(season, episode)].orEmpty()
+            if (unparsed.isEmpty()) return epMatches
+            val result = ArrayList<TorrentFileStat>(epMatches.size + unparsed.size)
+            val seenIds = HashSet<Int>(epMatches.size + unparsed.size)
+            for (sf in epMatches) {
+                if (seenIds.add(sf.id)) result.add(sf)
+            }
+            for ((sf, lowerName) in unparsed) {
+                if (lowerName.contains(targetBase) && seenIds.add(sf.id)) {
+                    result.add(sf)
+                }
+            }
+            return result
+        }
+    }
 
     fun fileExt(path: String): String =
         path.substringAfterLast('.', "").lowercase()
@@ -69,14 +105,16 @@ object EpisodeFileMatcher {
         fileName(path).substringBeforeLast('.')
 
     fun naturalKey(path: String): String =
-        Regex("\\d+").replace(path) { m ->
+        RE_DIGITS.replace(path) { m ->
             if (m.value.length > 3) m.value else m.value.padStart(4, '0')
         }
 
     fun videoFiles(files: List<TorrentFileStat>): List<TorrentFileStat> =
         files
             .filter { fileExt(it.path) in VIDEO_EXTENSIONS }
-            .sortedBy { naturalKey(it.path).lowercase() }
+            .map { it to naturalKey(it.path).lowercase() }
+            .sortedBy { it.second }
+            .map { it.first }
 
     fun selectMainMovieFile(files: List<TorrentFileStat>): TorrentFileStat? {
         val main = videoFiles(files).maxByOrNull { it.length } ?: return null
@@ -238,7 +276,7 @@ object EpisodeFileMatcher {
         repeat(2) {
             s = RE_TECH_NOISE.replace(s, " ")
         }
-        return s.replace(Regex("""\s+"""), " ").trim()
+        return RE_WHITESPACE.replace(s, " ").trim()
     }
 
     private fun extractLeadingCollectionIndex(fileBaseName: String): Int? =
@@ -328,16 +366,33 @@ object EpisodeFileMatcher {
     fun selectEpisodeFile(files: List<TorrentFileStat>, season: Int, episode: Int): TorrentFileStat? {
         val videos = videoFiles(files)
         if (videos.isEmpty()) return null
-        videos.firstOrNull { f ->
-            val parsed = parseEpisodeFromPath(f.path, fallbackSeason = season)
-            parsed?.season == season && parsed.episode == episode
-        }?.let { return it }
-
-        // Fallback: if single-season pack and only episode number matches
-        return videos.firstOrNull { f ->
-            val parsed = parseEpisodeFromPath(f.path, fallbackSeason = season)
-            parsed?.episode == episode
+        var episodeOnlyFallback: TorrentFileStat? = null
+        for (f in videos) {
+            val parsed = parseEpisodeFromPath(f.path, fallbackSeason = season) ?: continue
+            if (parsed.episode == episode) {
+                if (parsed.season == season) return f
+                if (episodeOnlyFallback == null) episodeOnlyFallback = f
+            }
         }
+        return episodeOnlyFallback
+    }
+
+    fun buildSubtitleIndex(
+        files: List<TorrentFileStat>,
+        fallbackSeason: Int = 1
+    ): ExternalSubtitleIndex {
+        val byEpisode = HashMap<ParsedEpisode, MutableList<TorrentFileStat>>()
+        val unparsed = ArrayList<Pair<TorrentFileStat, String>>()
+        for (f in files) {
+            if (fileExt(f.path) !in SUBTITLE_EXTENSIONS) continue
+            val parsed = parseEpisodeFromPath(f.path, fallbackSeason = fallbackSeason)
+            if (parsed != null) {
+                byEpisode.getOrPut(parsed) { ArrayList(2) }.add(f)
+            } else {
+                unparsed.add(f to fileName(f.path).lowercase())
+            }
+        }
+        return ExternalSubtitleIndex(byEpisode, unparsed)
     }
 
     fun findExternalSubtitles(
@@ -360,9 +415,9 @@ object EpisodeFileMatcher {
     fun subtitleLabel(path: String): String {
         val lower = path.lowercase()
         return when {
-            Regex("""(^|[^a-z])(rus|russian|ru)([^a-z]|$)|рус""").containsMatchIn(lower) -> "Русские"
-            Regex("""(^|[^a-z])(eng|english|en)([^a-z]|$)|англ""").containsMatchIn(lower) -> "English"
-            Regex("""(^|[^a-z])(ukr|ukrainian|uk)([^a-z]|$)|укр""").containsMatchIn(lower) -> "Українські"
+            RE_SUB_RUS.containsMatchIn(lower) -> "Русские"
+            RE_SUB_ENG.containsMatchIn(lower) -> "English"
+            RE_SUB_UKR.containsMatchIn(lower) -> "Українські"
             else -> fileName(path)
         }
     }
