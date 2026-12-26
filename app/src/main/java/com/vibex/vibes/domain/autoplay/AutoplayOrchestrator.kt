@@ -868,9 +868,8 @@ class AutoplayOrchestrator(
     }
 
     private suspend fun persistLaunchHistory(details: TmdbDetails, session: PlaybackSession) {
-        val existing = historyDao.getByKey(details.mediaKey)
-        historyDao.upsert(
-            (existing ?: WatchHistoryEntity(
+        historyDao.upsertLaunchInfo(
+            WatchHistoryEntity(
                 mediaKey = details.mediaKey,
                 tmdbId = details.id,
                 mediaType = details.mediaType,
@@ -879,11 +878,7 @@ class AutoplayOrchestrator(
                 posterPath = details.posterPath,
                 backdropPath = details.backdropPath,
                 year = details.year,
-                rating = details.voteAverage
-            )).copy(
-                title = details.displayTitle,
-                posterPath = details.posterPath,
-                backdropPath = details.backdropPath,
+                rating = details.voteAverage,
                 lastSeason = session.season,
                 lastEpisode = session.episode,
                 episodeTitle = session.episodeTitle,

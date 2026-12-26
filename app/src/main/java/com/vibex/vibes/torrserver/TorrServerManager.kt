@@ -166,6 +166,13 @@ class TorrServerManager(
         }
     }
 
+    fun dropTorrentAsync(hash: String) {
+        if (hash.isBlank()) return
+        scope.launch {
+            runCatching { client.dropTorrent(hash) }
+        }
+    }
+
     fun onAppBackgrounded() {
         if (currentMode == TorrServerMode.EXTERNAL) return
         if (isPlaying.get()) return

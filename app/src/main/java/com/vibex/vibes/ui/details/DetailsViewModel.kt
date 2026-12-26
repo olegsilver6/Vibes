@@ -14,7 +14,6 @@ import com.vibex.vibes.domain.autoplay.AutoplayRanker
 import com.vibex.vibes.domain.autoplay.LaunchState
 import com.vibex.vibes.domain.autoplay.PlaybackCompletion
 import com.vibex.vibes.domain.autoplay.PlaybackSession
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -56,6 +55,7 @@ class DetailsViewModel(application: Application) : AndroidViewModel(application)
 
     private var launchJob: Job? = null
     private var warmupJob: Job? = null
+    private var observeJobs: List<Job> = emptyList()
     private var warmedHash: String = ""
     private var launchedPlayback: Boolean = false
     private var observedKey: String? = null
@@ -76,23 +76,26 @@ class DetailsViewModel(application: Application) : AndroidViewModel(application)
         val key = "$mediaType:$tmdbId"
         if (observedKey != key) {
             observedKey = key
-            viewModelScope.launch {
-                favoriteDao.observeIsFavorite(key).collect { fav ->
-                    _uiState.update { it.copy(isFavorite = fav) }
-                }
-            }
-            viewModelScope.launch {
-                historyDao.observeByKey(key).collect { h ->
-                    _uiState.update { it.copy(history = h) }
-                }
-            }
-            viewModelScope.launch {
-                episodeDao.observeForShow(key).collect { list ->
-                    _uiState.update {
-                        it.copy(episodeProgress = list.associateBy { ep -> ep.season to ep.episode })
+            observeJobs.forEach { it.cancel() }
+            observeJobs = listOf(
+                viewModelScope.launch {
+                    favoriteDao.observeIsFavorite(key).collect { fav ->
+                        _uiState.update { it.copy(isFavorite = fav) }
+                    }
+                },
+                viewModelScope.launch {
+                    historyDao.observeByKey(key).collect { h ->
+                        _uiState.update { it.copy(history = h) }
+                    }
+                },
+                viewModelScope.launch {
+                    episodeDao.observeForShow(key).collect { list ->
+                        _uiState.update {
+                            it.copy(episodeProgress = list.associateBy { ep -> ep.season to ep.episode })
+                        }
                     }
                 }
-            }
+            )
         }
 
         viewModelScope.launch {
@@ -104,9 +107,11 @@ class DetailsViewModel(application: Application) : AndroidViewModel(application)
                 return@launch
             }
             app.imdbRatingRepository.registerImdbId(details.mediaKey, details.externalIds?.imdbId)
-            val history = historyDao.getByKey(key)
+            val history = _uiState.value.history ?: historyDao.getByKey(key)
             val epMap = if (details.isTv) {
-                episodeDao.getForShow(key).associateBy { it.season to it.episode }
+                _uiState.value.episodeProgress.ifEmpty {
+                    episodeDao.getForShow(key).associateBy { it.season to it.episode }
+                }
             } else emptyMap()
 
             val defaultSeason = when {
@@ -305,9 +310,7 @@ class DetailsViewModel(application: Application) : AndroidViewModel(application)
         warmupJob?.cancel()
         val hashToDrop = warmedHash
         if (!launchedPlayback && hashToDrop.isNotBlank()) {
-            CoroutineScope(Dispatchers.IO).launch {
-                app.torrServerClient.dropTorrent(hashToDrop)
-            }
+            app.torrServerManager.dropTorrentAsync(hashToDrop)
         }
         super.onCleared()
     }

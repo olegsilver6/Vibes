@@ -273,9 +273,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 )
             }
-            val existing = historyDao.getByKey(updated.mediaKey)
-            historyDao.upsert(
-                (existing ?: WatchHistoryEntity(
+            historyDao.upsertPlaybackProgress(
+                WatchHistoryEntity(
                     mediaKey = updated.mediaKey,
                     tmdbId = updated.tmdbId,
                     mediaType = updated.mediaType,
@@ -284,8 +283,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     posterPath = updated.posterPath,
                     backdropPath = updated.backdropPath,
                     year = updated.year,
-                    rating = updated.rating
-                )).copy(
+                    rating = updated.rating,
                     lastSeason = updated.season,
                     lastEpisode = updated.episode,
                     episodeTitle = updated.episodeTitle,
@@ -348,28 +346,26 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val cleanStart = if (startMs in 0L..ManualIntroPref.FIXED_START_MAX_MS) startMs else -1L
         _manualIntro.value = ManualIntroPref(cleanDur, cleanStart)
         viewModelScope.launch {
-            val existing = historyDao.getByKey(s.mediaKey) ?: WatchHistoryEntity(
-                mediaKey = s.mediaKey,
-                tmdbId = s.tmdbId,
-                mediaType = s.mediaType,
-                title = s.title,
-                originalTitle = s.originalTitle,
-                posterPath = s.posterPath,
-                backdropPath = s.backdropPath,
-                year = s.year,
-                rating = s.rating,
-                lastSeason = s.season,
-                lastEpisode = s.episode,
-                episodeTitle = s.episodeTitle,
-                lastTorrentTitle = s.torrentTitle,
-                lastTorrentLink = s.torrentLink,
-                lastTorrentDetails = s.torrentDetails,
-                lastTorrentHash = s.torrentHash,
-                lastFileId = s.fileId,
-                lastFilePath = s.filePath
-            )
-            historyDao.upsert(
-                existing.copy(
+            historyDao.upsertManualIntro(
+                WatchHistoryEntity(
+                    mediaKey = s.mediaKey,
+                    tmdbId = s.tmdbId,
+                    mediaType = s.mediaType,
+                    title = s.title,
+                    originalTitle = s.originalTitle,
+                    posterPath = s.posterPath,
+                    backdropPath = s.backdropPath,
+                    year = s.year,
+                    rating = s.rating,
+                    lastSeason = s.season,
+                    lastEpisode = s.episode,
+                    episodeTitle = s.episodeTitle,
+                    lastTorrentTitle = s.torrentTitle,
+                    lastTorrentLink = s.torrentLink,
+                    lastTorrentDetails = s.torrentDetails,
+                    lastTorrentHash = s.torrentHash,
+                    lastFileId = s.fileId,
+                    lastFilePath = s.filePath,
                     manualIntroDurationMs = cleanDur,
                     manualIntroStartMs = cleanStart,
                     updatedAt = System.currentTimeMillis()
@@ -382,13 +378,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val s = _session.value ?: return
         _manualIntro.value = null
         viewModelScope.launch {
-            val existing = historyDao.getByKey(s.mediaKey) ?: return@launch
-            historyDao.upsert(
-                existing.copy(
-                    manualIntroDurationMs = 0L,
-                    manualIntroStartMs = -1L,
-                    updatedAt = System.currentTimeMillis()
-                )
+            historyDao.updateManualIntro(
+                mediaKey = s.mediaKey,
+                durationMs = 0L,
+                startMs = -1L,
+                updatedAt = System.currentTimeMillis()
             )
         }
     }
@@ -401,23 +395,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun clearFailedTorrentFromHistory(failed: PlaybackSession) {
         viewModelScope.launch {
-            val existing = historyDao.getByKey(failed.mediaKey) ?: return@launch
-            val sameHash = failed.torrentHash.isNotBlank() &&
-                existing.lastTorrentHash.equals(failed.torrentHash, ignoreCase = true)
-            val sameLink = failed.torrentLink.isNotBlank() &&
-                existing.lastTorrentLink == failed.torrentLink
-            if (sameHash || sameLink) {
-                historyDao.upsert(
-                    existing.copy(
-                        lastTorrentTitle = null,
-                        lastTorrentLink = null,
-                        lastTorrentDetails = null,
-                        lastTorrentHash = null,
-                        lastFileId = 0,
-                        lastFilePath = null
-                    )
-                )
-            }
+            historyDao.clearFailedTorrent(
+                mediaKey = failed.mediaKey,
+                hash = failed.torrentHash,
+                link = failed.torrentLink
+            )
         }
     }
 
@@ -558,9 +540,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         viewModelScope.launch {
-            val existing = historyDao.getByKey(s.mediaKey)
-            historyDao.upsert(
-                (existing ?: WatchHistoryEntity(
+            val now = System.currentTimeMillis()
+            historyDao.upsertPlaybackProgress(
+                WatchHistoryEntity(
                     mediaKey = s.mediaKey,
                     tmdbId = s.tmdbId,
                     mediaType = s.mediaType,
@@ -569,8 +551,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     posterPath = s.posterPath,
                     backdropPath = s.backdropPath,
                     year = s.year,
-                    rating = s.rating
-                )).copy(
+                    rating = s.rating,
                     lastSeason = s.season,
                     lastEpisode = s.episode,
                     episodeTitle = s.episodeTitle,
@@ -583,7 +564,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     lastTorrentHash = s.torrentHash,
                     lastFileId = s.fileId,
                     lastFilePath = s.filePath,
-                    updatedAt = System.currentTimeMillis()
+                    updatedAt = now
                 )
             )
             if (s.mediaType == "tv" && s.season > 0 && s.episode > 0) {
@@ -595,7 +576,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         positionMs = positionMs.coerceAtLeast(0L),
                         durationMs = durationMs.coerceAtLeast(0L),
                         progressPercent = percent,
-                        updatedAt = System.currentTimeMillis()
+                        updatedAt = now
                     )
                 )
             }
@@ -607,13 +588,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val voice = TrackSelector.normVoice(candidate.voice.ifBlank { candidate.label })
         _savedPref.update { it.copy(audioLang = candidate.lang, audioVoice = voice) }
         viewModelScope.launch {
-            val existing = historyDao.getByKey(s.mediaKey) ?: return@launch
-            historyDao.upsert(
-                existing.copy(
-                    preferredAudioLang = candidate.lang,
-                    preferredAudioVoice = voice,
-                    updatedAt = System.currentTimeMillis()
-                )
+            historyDao.updateAudioPreference(
+                mediaKey = s.mediaKey,
+                audioLang = candidate.lang,
+                audioVoice = voice,
+                updatedAt = System.currentTimeMillis()
             )
         }
     }
@@ -633,15 +612,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         viewModelScope.launch {
-            val existing = historyDao.getByKey(s.mediaKey) ?: return@launch
-            historyDao.upsert(
-                existing.copy(
-                    subtitlesEnabled = candidate != null,
-                    preferredSubLang = candidate?.lang ?: existing.preferredSubLang,
-                    preferredSubKind = candidate?.subKind ?: existing.preferredSubKind,
-                    preferredSubLabel = candidate?.label ?: existing.preferredSubLabel,
-                    updatedAt = System.currentTimeMillis()
-                )
+            historyDao.updateSubtitlePreference(
+                mediaKey = s.mediaKey,
+                subtitlesEnabled = candidate != null,
+                subLang = candidate?.lang,
+                subKind = candidate?.subKind,
+                subLabel = candidate?.label,
+                updatedAt = System.currentTimeMillis()
             )
         }
     }

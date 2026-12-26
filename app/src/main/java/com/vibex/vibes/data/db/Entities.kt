@@ -1,9 +1,13 @@
 package com.vibex.vibes.data.db
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "watch_history")
+@Entity(
+    tableName = "watch_history",
+    indices = [Index(value = ["updatedAt"])]
+)
 data class WatchHistoryEntity(
     @PrimaryKey val mediaKey: String,
     val tmdbId: Int,
@@ -37,7 +41,11 @@ data class WatchHistoryEntity(
     val manualIntroStartMs: Long = -1L
 )
 
-@Entity(tableName = "episode_progress", primaryKeys = ["mediaKey", "season", "episode"])
+@Entity(
+    tableName = "episode_progress",
+    primaryKeys = ["mediaKey", "season", "episode"],
+    indices = [Index(value = ["mediaKey", "updatedAt"])]
+)
 data class EpisodeProgressEntity(
     val mediaKey: String,
     val season: Int,
@@ -48,7 +56,10 @@ data class EpisodeProgressEntity(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "favorites")
+@Entity(
+    tableName = "favorites",
+    indices = [Index(value = ["addedAt"])]
+)
 data class FavoriteEntity(
     @PrimaryKey val mediaKey: String,
     val tmdbId: Int,
@@ -63,7 +74,10 @@ data class FavoriteEntity(
     val addedAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "search_history")
+@Entity(
+    tableName = "search_history",
+    indices = [Index(value = ["timestamp"])]
+)
 data class SearchHistoryEntity(
     @PrimaryKey val query: String,
     val timestamp: Long = System.currentTimeMillis()
