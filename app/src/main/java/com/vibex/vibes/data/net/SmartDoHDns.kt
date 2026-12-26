@@ -13,12 +13,23 @@ import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * DNS resolver that falls back to DNS-over-HTTPS (Cloudflare 1.1.1.1 / Google 8.8.8.8)
  * whenever the system DNS fails or poisons a domain to a loopback/any-local address (e.g. 127.0.0.1).
  */
-class SmartDoHDns : Dns {
+class SmartDoHDns(
+    private val systemDns: Dns = Dns.SYSTEM,
+    // Uses raw IP-literal DoH URLs with Dns.SYSTEM so it is immune to ISP DNS poisoning
+    private val dohClient: OkHttpClient = OkHttpClient.Builder()
+        .dns(Dns.SYSTEM)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .build(),
+    private val clockMs: () -> Long = System::currentTimeMillis
+) : Dns {
 
     private data class CachedEntry(
         val addresses: List<InetAddress>,
@@ -27,23 +38,18 @@ class SmartDoHDns : Dns {
 
     private val cache = ConcurrentHashMap<String, CachedEntry>()
     private val hostLocks = ConcurrentHashMap<String, Any>()
-
-    // Uses raw IP-literal DoH URLs with Dns.SYSTEM so it is immune to ISP DNS poisoning
-    private val dohClient = OkHttpClient.Builder()
-        .dns(Dns.SYSTEM)
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
-        .build()
+    private val consecutiveSystemFailures = AtomicInteger(0)
+    private val systemDnsBypassUntilMs = AtomicLong(0L)
 
     override fun lookup(hostname: String): List<InetAddress> {
         val host = hostname.trim()
         if (host.isEmpty()) throw UnknownHostException("Empty hostname")
 
         if (isLocalOrLiteralIp(host)) {
-            return Dns.SYSTEM.lookup(host)
+            return systemDns.lookup(host)
         }
 
-        val now = System.currentTimeMillis()
+        val now = clockMs()
         cache[host]?.let { entry ->
             if (entry.expiresAtMs > now && entry.addresses.isNotEmpty()) {
                 return entry.addresses
@@ -52,23 +58,30 @@ class SmartDoHDns : Dns {
 
         val lock = hostLocks.computeIfAbsent(host) { Any() }
         synchronized(lock) {
-            val checkNow = System.currentTimeMillis()
+            val checkNow = clockMs()
             cache[host]?.let { entry ->
                 if (entry.expiresAtMs > checkNow && entry.addresses.isNotEmpty()) {
                     return entry.addresses
                 }
             }
 
-            val systemResult = runCatching { Dns.SYSTEM.lookup(host) }.getOrNull()
-            val hasPoisoned = systemResult?.any { isBogusAddress(it) } == true
-            val validSystem = systemResult?.filterNot { isBogusAddress(it) }.orEmpty()
+            if (checkNow >= systemDnsBypassUntilMs.get()) {
+                val systemResult = runCatching { systemDns.lookup(host) }.getOrNull()
+                val hasPoisoned = systemResult?.any { isBogusAddress(it) } == true
+                val validSystem = systemResult?.filterNot { isBogusAddress(it) }.orEmpty()
 
-            if (!hasPoisoned && validSystem.isNotEmpty()) {
-                cache[host] = CachedEntry(validSystem, checkNow + CACHE_TTL_MS)
-                return validSystem
+                if (!hasPoisoned && validSystem.isNotEmpty()) {
+                    consecutiveSystemFailures.set(0)
+                    cache[host] = CachedEntry(validSystem, checkNow + CACHE_TTL_MS)
+                    return validSystem
+                }
+
+                if (consecutiveSystemFailures.incrementAndGet() >= SYSTEM_DNS_FAIL_THRESHOLD) {
+                    systemDnsBypassUntilMs.set(checkNow + SYSTEM_DNS_BYPASS_TTL_MS)
+                }
             }
 
-            // System DNS failed or returned poisoned loopback/any-local IP — resolve via DoH
+            // System DNS failed, returned poisoned IP, or is temporarily bypassed — resolve via DoH
             val dohAddresses = resolveViaDoH(host)
             if (dohAddresses.isNotEmpty()) {
                 cache[host] = CachedEntry(dohAddresses, checkNow + CACHE_TTL_MS)
@@ -111,8 +124,8 @@ class SmartDoHDns : Dns {
                 addr.hostAddress?.let { key -> collected.putIfAbsent(key, addr) }
             }
 
-            // Stop early once we have >= 2 distinct IPs (e.g., CloudFront); otherwise query next DoH for PoP failover
-            if (collected.size >= 2) break
+            // Stop as soon as primary DoH returns a valid IP instead of always querying the backup endpoint
+            if (collected.isNotEmpty()) break
         }
         return collected.values.toList()
     }
@@ -120,6 +133,8 @@ class SmartDoHDns : Dns {
     companion object {
         private const val TAG = "SmartDoHDns"
         private const val CACHE_TTL_MS = 10L * 60L * 1000L // 10 minutes
+        private const val SYSTEM_DNS_BYPASS_TTL_MS = 5L * 60L * 1000L // 5 minutes
+        private const val SYSTEM_DNS_FAIL_THRESHOLD = 2
         private val RE_IPV4 = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
 
         internal fun isLocalOrLiteralIp(host: String): Boolean {

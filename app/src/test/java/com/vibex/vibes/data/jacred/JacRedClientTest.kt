@@ -1,10 +1,19 @@
 package com.vibex.vibes.data.jacred
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicInteger
 
 class JacRedClientTest {
 
@@ -69,5 +78,83 @@ class JacRedClientTest {
         assertEquals(121021440983L, item.size)
         assertEquals(24, item.seeders)
         assertNull(item.ffprobe)
+    }
+
+    @Test
+    fun search_cachesNonEmptyResultsWithTtlAndDeduplicatesConcurrentCalls() = runTest {
+        var now = 1_000L
+        val calls = AtomicInteger(0)
+        val ok = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val count = calls.incrementAndGet()
+                Thread.sleep(30)
+                val body = """
+                    {
+                      "Results": [
+                        {
+                          "Tracker": "rutracker",
+                          "Title": "Movie $count",
+                          "Seeders": 10,
+                          "Size": 1000,
+                          "MagnetUri": "magnet:?xt=urn:btih:9E486EBC4B012577071043EDA3E82E9CB13760D3"
+                        }
+                      ]
+                    }
+                """.trimIndent()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody())
+                    .build()
+            }
+            .build()
+
+        val client = JacRedClient(
+            baseUrlProvider = { "http://jac.local" },
+            client = ok,
+            clockMs = { now }
+        )
+
+        val concurrent = coroutineScope {
+            (1..3).map {
+                async { client.search("Фильм", "Movie", 2024, isSerial = false) }
+            }.awaitAll()
+        }
+        assertEquals(1, calls.get())
+        assertTrue(concurrent.all { it.size == 1 })
+
+        // Cached hit
+        client.search("Фильм", "Movie", 2024, isSerial = false)
+        assertEquals(1, calls.get())
+
+        // After 4 min TTL expires -> refetches
+        now += 4L * 60_000L
+        client.search("Фильм", "Movie", 2024, isSerial = false)
+        assertEquals(2, calls.get())
+    }
+
+    @Test
+    fun search_doesNotCacheEmptyResults() = runTest {
+        val calls = AtomicInteger(0)
+        val ok = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                calls.incrementAndGet()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("""{"Results":[]}""".toResponseBody())
+                    .build()
+            }
+            .build()
+
+        val client = JacRedClient(baseUrlProvider = { "http://jac.local" }, client = ok)
+        assertTrue(client.search("Missing", "", 0, isSerial = false).isEmpty())
+        assertTrue(client.search("Missing", "", 0, isSerial = false).isEmpty())
+        // 3 fallback queries per search() * 2 searches = 6
+        assertEquals(6, calls.get())
     }
 }

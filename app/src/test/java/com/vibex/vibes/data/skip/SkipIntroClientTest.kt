@@ -1,9 +1,16 @@
 package com.vibex.vibes.data.skip
 
+import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 
 class SkipIntroClientTest {
 
@@ -98,5 +105,79 @@ class SkipIntroClientTest {
         assertEquals(SkipSegment(SkipSegmentType.INTRO, 0L, 113_860L), segs[0])
         assertEquals(SkipSegment(SkipSegmentType.OUTRO, 3_129_780L, Long.MAX_VALUE), segs[1])
         assertTrue(segs[1].isActiveAt(3_150_000L))
+    }
+
+    @Test
+    fun fetchSegments_mergesAllProvidersByPriorityAndCachesResult() = runTest {
+        val totalCalls = AtomicInteger(0)
+        val ok = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                totalCalls.incrementAndGet()
+                val host = chain.request().url.host
+                val body = when (host) {
+                    "api.introdb.app" -> """{"intro":{"start_ms":10000,"end_ms":90000}}"""
+                    "api.skipdb.tv" -> """{"segments":{"intro":{"start_ms":1000,"end_ms":50000},"recap":{"start_ms":0,"end_ms":15000}}}"""
+                    "api.theintrodb.org" -> """{"credits":[{"start_ms":2000000,"end_ms":2100000}]}"""
+                    "introhater.com" -> """[{"start":1,"end":80,"label":"Intro"}]"""
+                    else -> "{}"
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody())
+                    .build()
+            }
+            .build()
+
+        val client = SkipIntroClient(ok)
+        val first = client.fetchSegments("tt0944947", season = 1, episode = 1, tmdbId = 1399)
+        assertEquals(4, totalCalls.get())
+        assertEquals(SkipSegment(SkipSegmentType.INTRO, 10_000L, 90_000L), first.first { it.type == SkipSegmentType.INTRO })
+        assertEquals(SkipSegment(SkipSegmentType.RECAP, 0L, 15_000L), first.first { it.type == SkipSegmentType.RECAP })
+        assertEquals(SkipSegment(SkipSegmentType.OUTRO, 2_000_000L, 2_100_000L), first.first { it.type == SkipSegmentType.OUTRO })
+
+        // Cached hit -> no new network calls
+        val second = client.fetchSegments("tt0944947", season = 1, episode = 1, tmdbId = 1399)
+        assertEquals(first, second)
+        assertEquals(4, totalCalls.get())
+    }
+
+    @Test
+    fun fetchSegments_respectsIntroDbNoIntroAndDoesNotCacheNetworkErrors() = runTest {
+        val noIntroClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val host = chain.request().url.host
+                val body = when (host) {
+                    "api.introdb.app" -> """{"no_intro":true,"outro":{"start_ms":1800000,"end_ms":1860000}}"""
+                    "api.skipdb.tv" -> """{"segments":{"intro":{"start_ms":1000,"end_ms":40000}}}"""
+                    else -> "{}"
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody())
+                    .build()
+            }
+            .build()
+        val segs = SkipIntroClient(noIntroClient).fetchSegments("tt0903747", season = 1, episode = 2)
+        assertEquals(1, segs.size)
+        assertEquals(SkipSegmentType.OUTRO, segs[0].type)
+
+        val failCalls = AtomicInteger(0)
+        val failingClient = OkHttpClient.Builder()
+            .addInterceptor {
+                failCalls.incrementAndGet()
+                throw IOException("offline")
+            }
+            .build()
+        val client = SkipIntroClient(failingClient)
+        assertTrue(client.fetchSegments("tt1234567", season = 1, episode = 1).isEmpty())
+        val afterFirst = failCalls.get()
+        assertTrue(client.fetchSegments("tt1234567", season = 1, episode = 1).isEmpty())
+        assertTrue(failCalls.get() > afterFirst)
     }
 }

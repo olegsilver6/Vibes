@@ -1,9 +1,13 @@
 package com.vibex.vibes.data.skip
 
 import android.util.Log
-import android.util.LruCache
+import com.vibex.vibes.data.net.SingleFlight
+import com.vibex.vibes.data.net.TtlLruCache
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -35,22 +39,32 @@ data class SkipSegment(
 }
 
 /**
- * Fetches crowdsourced TV intro / recap / outro timestamps by IMDb ID from:
+ * Fetches crowdsourced TV intro / recap / outro timestamps in parallel by IMDb/TMDB ID from:
  * 1. IntroDB (https://api.introdb.app)
  * 2. SkipDB  (https://api.skipdb.tv)
- * 3. IntroHater (https://introhater.com)
+ * 3. TheIntroDB v2 (https://api.theintrodb.org)
+ * 4. IntroHater (https://introhater.com)
  */
 class SkipIntroClient(
-    baseClient: OkHttpClient
+    baseClient: OkHttpClient,
+    clockMs: () -> Long = System::currentTimeMillis
 ) {
     private val client = baseClient.newBuilder()
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(3500, TimeUnit.MILLISECONDS)
         .build()
 
-    private val cache = LruCache<String, List<SkipSegment>>(100)
+    private val cache = TtlLruCache<String, List<SkipSegment>>(100, 60L * 60_000L, clockMs)
+    private val inFlight = SingleFlight<String, List<SkipSegment>>()
 
     private data class FetchResult(val body: String?, val networkError: Boolean)
+
+    private data class SkipProviderResult(
+        val name: String,
+        val segments: List<SkipSegment>,
+        val noIntro: Boolean = false,
+        val networkError: Boolean = false
+    )
 
     suspend fun fetchSegments(
         imdbId: String?,
@@ -66,72 +80,89 @@ class SkipIntroClient(
         val key = "${cleanImdb ?: "tmdb$tmdbId"}:$season:$episode"
         cache.get(key)?.let { return@withContext it }
 
-        val collected = mutableListOf<SkipSegment>()
-        var hadNetworkFailure = false
+        inFlight.execute(key) {
+            cache.get(key)?.let { return@execute it }
 
-        // 1. Primary: IntroDB
-        if (cleanImdb != null) {
-            val res = fetchBody("https://api.introdb.app/segments?imdb_id=$cleanImdb&season=$season&episode=$episode")
-            if (res.networkError) hadNetworkFailure = true
-            res.body?.let { body ->
-                val (segs, noIntro) = parseIntroDb(body)
-                collected.addAll(segs)
-                if (segs.any { it.type == SkipSegmentType.INTRO } || (noIntro && segs.isNotEmpty())) {
-                    cache.put(key, collected)
-                    runCatching { Log.i(TAG, "IntroDB hit for $key -> $collected") }
-                    return@withContext collected
+            val results = fetchAllParallel(cleanImdb, tmdbId, season, episode, durationSec)
+            val collected = mutableListOf<SkipSegment>()
+            var hadNetworkFailure = false
+            var introDbNoIntro = false
+
+            for (res in results) {
+                if (res.networkError) hadNetworkFailure = true
+                if (res.name == "IntroDB") {
+                    if (res.noIntro) introDbNoIntro = true
+                    collected.addAll(res.segments)
+                    if (res.noIntro && res.segments.isNotEmpty()) {
+                        cache.put(key, collected)
+                        runCatching { Log.i(TAG, "IntroDB no_intro hit for $key -> $collected") }
+                        return@execute collected
+                    }
+                } else {
+                    val incoming = if (introDbNoIntro) {
+                        res.segments.filter { it.type != SkipSegmentType.INTRO }
+                    } else {
+                        res.segments
+                    }
+                    mergeMissing(collected, incoming)
+                }
+                if (res.segments.isNotEmpty()) {
+                    runCatching { Log.i(TAG, "${res.name} hit for $key -> ${res.segments}") }
                 }
             }
-        }
 
-        // 2. Fallback 1: SkipDB
-        if (cleanImdb != null) {
-            val durQuery = if (durationSec > 0) "&duration=$durationSec" else ""
-            val res = fetchBody("https://api.skipdb.tv/api/segments?imdb_id=$cleanImdb&season=$season&episode=$episode$durQuery")
-            if (res.networkError) hadNetworkFailure = true
-            res.body?.let { body ->
-                val segs = parseSkipDb(body)
-                mergeMissing(collected, segs)
-                if (collected.any { it.type == SkipSegmentType.INTRO }) {
-                    cache.put(key, collected)
-                    runCatching { Log.i(TAG, "SkipDB hit for $key -> $collected") }
-                    return@withContext collected
-                }
+            if (collected.isNotEmpty() || !hadNetworkFailure) {
+                cache.put(key, collected)
+            }
+            collected
+        }
+    }
+
+    private suspend fun fetchAllParallel(
+        cleanImdb: String?,
+        tmdbId: Int,
+        season: Int,
+        episode: Int,
+        durationSec: Int
+    ): List<SkipProviderResult> = coroutineScope {
+        val tasks = buildList {
+            if (cleanImdb != null) {
+                add(async {
+                    val res = withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
+                        fetchBody("https://api.introdb.app/segments?imdb_id=$cleanImdb&season=$season&episode=$episode")
+                    } ?: FetchResult(null, networkError = true)
+                    val (segs, noIntro) = res.body?.let(::parseIntroDb) ?: (emptyList<SkipSegment>() to false)
+                    SkipProviderResult("IntroDB", segs, noIntro = noIntro, networkError = res.networkError)
+                })
+                add(async {
+                    val durQuery = if (durationSec > 0) "&duration=$durationSec" else ""
+                    val res = withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
+                        fetchBody("https://api.skipdb.tv/api/segments?imdb_id=$cleanImdb&season=$season&episode=$episode$durQuery")
+                    } ?: FetchResult(null, networkError = true)
+                    val segs = res.body?.let(::parseSkipDb).orEmpty()
+                    SkipProviderResult("SkipDB", segs, networkError = res.networkError)
+                })
+            }
+            if (tmdbId > 0) {
+                add(async {
+                    val res = withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
+                        fetchBody("https://api.theintrodb.org/v2/media?tmdb_id=$tmdbId&season=$season&episode=$episode")
+                    } ?: FetchResult(null, networkError = true)
+                    val segs = res.body?.let(::parseTheIntroDb).orEmpty()
+                    SkipProviderResult("TheIntroDB", segs, networkError = res.networkError)
+                })
+            }
+            if (cleanImdb != null) {
+                add(async {
+                    val res = withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
+                        fetchBody("https://introhater.com/api/v1/segments/$cleanImdb:$season:$episode")
+                    } ?: FetchResult(null, networkError = true)
+                    val segs = res.body?.let(::parseIntroHater).orEmpty()
+                    SkipProviderResult("IntroHater", segs, networkError = res.networkError)
+                })
             }
         }
-
-        // 3. Fallback 2: TheIntroDB v2 (supports tmdb_id)
-        if (tmdbId > 0) {
-            val res = fetchBody("https://api.theintrodb.org/v2/media?tmdb_id=$tmdbId&season=$season&episode=$episode")
-            if (res.networkError) hadNetworkFailure = true
-            res.body?.let { body ->
-                val segs = parseTheIntroDb(body)
-                mergeMissing(collected, segs)
-                if (collected.any { it.type == SkipSegmentType.INTRO }) {
-                    cache.put(key, collected)
-                    runCatching { Log.i(TAG, "TheIntroDB hit for $key -> $collected") }
-                    return@withContext collected
-                }
-            }
-        }
-
-        // 4. Fallback 3: IntroHater
-        if (cleanImdb != null) {
-            val res = fetchBody("https://introhater.com/api/v1/segments/$cleanImdb:$season:$episode")
-            if (res.networkError) hadNetworkFailure = true
-            res.body?.let { body ->
-                val segs = parseIntroHater(body)
-                mergeMissing(collected, segs)
-                if (segs.isNotEmpty()) {
-                    runCatching { Log.i(TAG, "IntroHater hit for $key -> $collected") }
-                }
-            }
-        }
-
-        if (collected.isNotEmpty() || !hadNetworkFailure) {
-            cache.put(key, collected)
-        }
-        collected
+        tasks.map { it.await() }
     }
 
     private fun fetchBody(url: String): FetchResult = runCatching {
@@ -156,6 +187,7 @@ class SkipIntroClient(
 
     companion object {
         private const val TAG = "SkipIntroClient"
+        private const val PROVIDER_TIMEOUT_MS = 4_500L
 
         internal fun parseIntroDb(raw: String): Pair<List<SkipSegment>, Boolean> = runCatching {
             val root = Json.parseToJsonElement(raw).jsonObject
