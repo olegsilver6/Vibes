@@ -11,11 +11,9 @@ import com.vibex.vibes.data.jacred.JacRedResult
 import com.vibex.vibes.data.tmdb.TmdbDetails
 import com.vibex.vibes.data.tmdb.TmdbEpisode
 import com.vibex.vibes.domain.autoplay.AutoplayRanker
-import com.vibex.vibes.domain.autoplay.EpisodeFileMatcher
 import com.vibex.vibes.domain.autoplay.LaunchState
 import com.vibex.vibes.domain.autoplay.PlaybackCompletion
 import com.vibex.vibes.domain.autoplay.PlaybackSession
-import com.vibex.vibes.torrserver.TorrentFileStat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,10 +38,7 @@ data class DetailsUiState(
     val showPicker: Boolean = false,
     val isSearchingTorrents: Boolean = false,
     val torrents: List<JacRedResult> = emptyList(),
-    val selectedTorrent: JacRedResult? = null,
-    val selectedTorrentHash: String = "",
-    val torrentFiles: List<TorrentFileStat> = emptyList(),
-    val isLoadingFiles: Boolean = false,
+    val pickerEpisodeLabel: String? = null,
     val pickerError: String? = null,
     val tmdbProxyUrl: String = ""
 )
@@ -143,7 +138,11 @@ class DetailsViewModel(application: Application) : AndroidViewModel(application)
                 playPrimary()
             } else if (initialOpenPicker && !openPickerConsumed) {
                 openPickerConsumed = true
-                openPicker()
+                if (initialSeason > 0 && initialEpisode > 0) {
+                    pendingSeason = initialSeason
+                    pendingEpisode = initialEpisode
+                }
+                openPicker(initialSeason, initialEpisode)
             } else if (history != null) {
                 startWarmup(details, history)
             }
@@ -294,8 +293,7 @@ class DetailsViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(
                     launchState = LaunchState.Idle,
                     torrents = emptyList(),
-                    torrentFiles = emptyList(),
-                    selectedTorrent = null
+                    pickerEpisodeLabel = null
                 )
             }
             return st.session
@@ -314,22 +312,29 @@ class DetailsViewModel(application: Application) : AndroidViewModel(application)
         super.onCleared()
     }
 
-    fun openPicker() {
+    fun openPicker(season: Int = 0, episode: Int = 0) {
         val d = _uiState.value.details
-        if (d != null && d.isTv && (pendingSeason <= 0 || pendingEpisode <= 0)) {
-            val next = resolveNextEpisode()
-            if (next != null) {
-                pendingSeason = next.first
-                pendingEpisode = next.second
-                pendingEpisodeTitle = _uiState.value.episodes
-                    .firstOrNull { it.seasonNumber == next.first && it.episodeNumber == next.second }?.name.orEmpty()
+        val epLabel: String? = if (d != null && d.isTv) {
+            val target = if (season > 0 && episode > 0) {
+                season to episode
+            } else {
+                resolveNextEpisode() ?: (1 to 1)
             }
+            pendingSeason = target.first
+            pendingEpisode = target.second
+            pendingEpisodeTitle = _uiState.value.episodes
+                .firstOrNull { it.seasonNumber == target.first && it.episodeNumber == target.second }?.name.orEmpty()
+            "S%02dE%02d".format(target.first, target.second)
+        } else {
+            pendingSeason = 0
+            pendingEpisode = 0
+            pendingEpisodeTitle = ""
+            null
         }
         _uiState.update {
             it.copy(
                 showPicker = true,
-                selectedTorrent = null,
-                torrentFiles = emptyList(),
+                pickerEpisodeLabel = epLabel,
                 pickerError = null
             )
         }
@@ -339,24 +344,7 @@ class DetailsViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun closePicker() {
-        _uiState.update {
-            it.copy(
-                showPicker = false,
-                selectedTorrent = null,
-                torrentFiles = emptyList()
-            )
-        }
-    }
-
-    fun backToTorrentList() {
-        _uiState.update {
-            it.copy(
-                selectedTorrent = null,
-                torrentFiles = emptyList(),
-                isLoadingFiles = false,
-                pickerError = null
-            )
-        }
+        _uiState.update { it.copy(showPicker = false) }
     }
 
     private fun searchTorrents() {
@@ -383,102 +371,48 @@ class DetailsViewModel(application: Application) : AndroidViewModel(application)
 
     fun selectTorrent(item: JacRedResult) {
         val d = _uiState.value.details ?: return
-        val link = item.resolvedLink ?: return
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    selectedTorrent = item,
-                    isLoadingFiles = true,
-                    torrentFiles = emptyList(),
-                    pickerError = null
-                )
+        val pool = _uiState.value.torrents
+        val season: Int
+        val episode: Int
+        val epTitle: String
+        if (d.isTv) {
+            val target = if (pendingSeason > 0 && pendingEpisode > 0) {
+                pendingSeason to pendingEpisode
+            } else {
+                resolveNextEpisode() ?: (1 to 1)
             }
-            if (!app.torrServerManager.ensureReady()) {
-                val msg = if (app.torrServerManager.isExternalMode()) {
-                    val detail = (app.torrServerManager.state.value as? com.vibex.vibes.torrserver.TorrServerState.Error)?.message
-                    if (!detail.isNullOrBlank()) {
-                        "Внешний TorrServer недоступен: $detail"
-                    } else {
-                        "Внешний TorrServer недоступен"
-                    }
-                } else {
-                    "TorrServer не запущен"
-                }
-                _uiState.update { it.copy(isLoadingFiles = false, pickerError = msg) }
-                return@launch
-            }
-            val poster = tmdb.imageUrl(d.posterPath, "w342").orEmpty()
-            val added = app.torrServerClient.addTorrent(
-                link = link,
-                title = item.title,
-                poster = poster,
-                category = d.mediaType
-            )
-            val hash = added?.hash.orEmpty()
-            if (hash.isBlank()) {
-                _uiState.update { it.copy(isLoadingFiles = false, pickerError = "Не удалось добавить раздачу") }
-                return@launch
-            }
-            var files = added?.fileStats.orEmpty()
-            if (files.isEmpty()) {
-                repeat(20) {
-                    delay(1000)
-                    val st = app.torrServerClient.getTorrent(hash)
-                    if (st != null && st.fileStats.isNotEmpty()) {
-                        files = st.fileStats
-                        return@repeat
-                    }
-                }
-            }
-            _uiState.update {
-                it.copy(
-                    selectedTorrentHash = hash,
-                    torrentFiles = files,
-                    isLoadingFiles = false,
-                    pickerError = if (files.isEmpty()) "Не удалось получить список файлов" else null
-                )
-            }
+            season = target.first
+            episode = target.second
+            epTitle = _uiState.value.episodes
+                .firstOrNull { it.seasonNumber == season && it.episodeNumber == episode }?.name
+                ?.takeIf { it.isNotBlank() }
+                ?: if (season == pendingSeason && episode == pendingEpisode) pendingEpisodeTitle else ""
+        } else {
+            season = 0
+            episode = 0
+            epTitle = ""
         }
-    }
-
-    fun selectFile(file: TorrentFileStat) {
-        val d = _uiState.value.details ?: return
-        val torrent = _uiState.value.selectedTorrent ?: return
-        val hash = _uiState.value.selectedTorrentHash
-        val link = torrent.resolvedLink ?: return
-        val files = _uiState.value.torrentFiles
-        val parsed = if (d.isTv) EpisodeFileMatcher.parseEpisodeFromPath(file.path) else null
-        val season = if (d.isTv) {
-            parsed?.season ?: pendingSeason.takeIf { it > 0 } ?: _uiState.value.selectedSeason.coerceAtLeast(1)
-        } else 0
-        val episode = if (d.isTv) {
-            parsed?.episode ?: pendingEpisode.takeIf { it > 0 } ?: 1
-        } else 0
-        val epTitle = _uiState.value.episodes
-            .firstOrNull { it.seasonNumber == season && it.episodeNumber == episode }?.name
-            ?.takeIf { it.isNotBlank() }
-            ?: if (season == pendingSeason && episode == pendingEpisode) pendingEpisodeTitle else ""
 
         closePicker()
         launchJob?.cancel()
         launchJob = viewModelScope.launch {
-            app.autoplayOrchestrator.launchManualFile(
+            app.autoplayOrchestrator.launchSelectedTorrent(
                 details = d,
-                torrentTitle = torrent.title,
-                torrentLink = link,
-                torrentDetails = torrent.details,
-                torrentHash = hash,
-                files = files,
-                selectedFile = file,
-                ffprobe = torrent.ffprobe,
+                selected = item,
+                allPickerResults = pool,
                 season = season,
                 episode = episode,
                 episodeTitle = epTitle
             ).collect { st ->
                 _uiState.update { it.copy(launchState = st) }
                 if (st is LaunchState.FallbackManual) {
-                    delay(900)
-                    _uiState.update { it.copy(launchState = LaunchState.Idle) }
+                    delay(2200)
+                    _uiState.update {
+                        it.copy(
+                            launchState = LaunchState.Idle,
+                            torrents = if (st.cachedResults.isNotEmpty()) st.cachedResults else it.torrents
+                        )
+                    }
                 }
             }
         }

@@ -70,14 +70,18 @@ data class PlaybackSession(
     val episode: Int = 0,
     val episodeTitle: String = "",
     val playlist: List<EpisodePlaylistItem> = emptyList(),
-    val note: String? = null
+    val note: String? = null,
+    val tmdbDetails: TmdbDetails? = null,
+    val fromManualPicker: Boolean = false,
+    val triedTorrentKeys: Set<String> = emptySet(),
+    val preferredRelease: ReleasePreference? = null
 )
 
 sealed interface LaunchState {
     data object Idle : LaunchState
     data object StartingServer : LaunchState
     data object SearchingReleases : LaunchState
-    data class ConnectingTorrent(val title: String) : LaunchState
+    data class ConnectingTorrent(val title: String, val statusMessage: String? = null) : LaunchState
     data class Buffering(
         val title: String,
         val progress: Float,
@@ -115,7 +119,11 @@ class AutoplayOrchestrator(
         season: Int = 0,
         episode: Int = 0,
         episodeTitle: String = "",
-        restartFromBeginning: Boolean = false
+        restartFromBeginning: Boolean = false,
+        extraSkipKeys: Set<String> = emptySet(),
+        skipHistory: Boolean = false,
+        preferredRelease: ReleasePreference? = null,
+        overrideStartPositionMs: Long? = null
     ): Flow<LaunchState> = flow {
         var activeHash = ""
         val cachedResults = mutableListOf<JacRedResult>()
@@ -139,7 +147,8 @@ class AutoplayOrchestrator(
             val settings = settingsRepository.current()
             val history = historyDao.getByKey(details.mediaKey)
             val isSerial = details.isTv
-            val skipKeys = mutableSetOf<String>()
+            val skipKeys = extraSkipKeys.toMutableSet()
+            val skipHashes = skipKeys.mapNotNull(AutoplayRanker::extractInfoHash).toSet()
 
             // 1. Try saved torrent from history first (always trust user-picked release for same episode/movie)
             val savedHash = history?.lastTorrentHash
@@ -147,7 +156,11 @@ class AutoplayOrchestrator(
                 ?: savedHash?.takeIf { it.isNotBlank() }?.let { "magnet:?xt=urn:btih:$it" }
             val savedTitle = history?.lastTorrentTitle?.takeIf { it.isNotBlank() }
                 ?: if (!savedLink.isNullOrBlank()) details.displayTitle else null
-            if (!savedLink.isNullOrBlank() && !savedTitle.isNullOrBlank() && history != null) {
+            val savedSkipped = savedLink != null && (
+                AutoplayRanker.isSkipped(savedLink, skipKeys, skipHashes) ||
+                    (!savedHash.isNullOrBlank() && AutoplayRanker.isSkipped(savedHash, skipKeys, skipHashes))
+                )
+            if (!skipHistory && !savedSkipped && !savedLink.isNullOrBlank() && !savedTitle.isNullOrBlank() && history != null) {
                 val savedAnalyzed = AutoplayRanker.analyze(JacRedResult(title = savedTitle, magnetUri = savedLink))
                 val matchesCurrentSettings = AutoplayRanker.matchesSettings(savedAnalyzed, settings.maxQuality, settings.hdrEnabled)
                 val isSameEpisodeResume = !isSerial || (season == history.lastSeason && episode == history.lastEpisode)
@@ -177,15 +190,25 @@ class AutoplayOrchestrator(
                         episodeTitle = episodeTitle,
                         restartFromBeginning = restartFromBeginning,
                         onHash = { activeHash = it },
-                        onEmit = { emit(it) }
+                        onEmit = { emit(it) },
+                        overrideStartPositionMs = overrideStartPositionMs
                     )
                     if (session != null) {
-                        persistLaunchHistory(details, session)
-                        pruneIfEmbedded(session.torrentHash)
-                        emit(LaunchState.Ready(session))
+                        val enriched = session.copy(
+                            tmdbDetails = details,
+                            fromManualPicker = false,
+                            triedTorrentKeys = (skipKeys + session.torrentLink + session.torrentHash)
+                                .filter { it.isNotBlank() }
+                                .toSet(),
+                            preferredRelease = preferredRelease
+                        )
+                        persistLaunchHistory(details, enriched)
+                        pruneIfEmbedded(enriched.torrentHash)
+                        emit(LaunchState.Ready(enriched))
                         return@flow
                     }
                     skipKeys.add(savedLink)
+                    if (!savedHash.isNullOrBlank()) skipKeys.add(savedHash)
                     if (activeHash.isNotEmpty()) {
                         torrServerClient.dropTorrent(activeHash)
                         activeHash = ""
@@ -217,24 +240,46 @@ class AutoplayOrchestrator(
                 .filter { it.seasonNumber > 0 }
                 .associate { it.seasonNumber to it.episodeCount }
 
-            val ranked = AutoplayRanker.rankAnalyzed(
-                analyzedReleases = analyzed,
-                ctx = RankContext(
-                    isSerial = isSerial,
-                    originalLanguage = details.originalLanguage,
-                    runtimeMinutes = details.avgRuntimeMinutes,
-                    seasonEpisodeCounts = seasonCounts,
-                    targetSeason = season,
-                    targetEpisode = episode,
-                    maxQuality = settings.maxQuality,
-                    hdrAllowed = settings.hdrEnabled,
-                    preferDetailsUrl = history?.lastTorrentDetails,
-                    preferTitle = history?.lastTorrentTitle,
-                    skipKeys = skipKeys,
-                    sizePreset = settings.torrentSizePreset,
-                    audioPreference = settings.audioPreference
-                )
+            val rankCtx = RankContext(
+                isSerial = isSerial,
+                originalLanguage = details.originalLanguage,
+                runtimeMinutes = details.avgRuntimeMinutes,
+                seasonEpisodeCounts = seasonCounts,
+                targetSeason = season,
+                targetEpisode = episode,
+                maxQuality = settings.maxQuality,
+                hdrAllowed = settings.hdrEnabled,
+                preferDetailsUrl = history?.lastTorrentDetails,
+                preferTitle = history?.lastTorrentTitle,
+                skipKeys = skipKeys,
+                sizePreset = settings.torrentSizePreset,
+                audioPreference = settings.audioPreference
             )
+
+            val ranked = if (preferredRelease != null) {
+                val similar = AutoplayRanker.rankSimilar(
+                    analyzedReleases = analyzed,
+                    reference = preferredRelease,
+                    ctx = rankCtx,
+                    limit = AutoplayRanker.MAX_ATTEMPTS
+                )
+                if (similar.size >= AutoplayRanker.MAX_ATTEMPTS) {
+                    similar
+                } else {
+                    val usedKeys = similar.map { it.release.key }.toSet()
+                    val extra = AutoplayRanker.rankAnalyzed(
+                        analyzedReleases = analyzed,
+                        ctx = rankCtx,
+                        limit = AutoplayRanker.MAX_ATTEMPTS
+                    ).filter { it.release.key !in usedKeys }
+                    (similar + extra).take(AutoplayRanker.MAX_ATTEMPTS)
+                }
+            } else {
+                AutoplayRanker.rankAnalyzed(
+                    analyzedReleases = analyzed,
+                    ctx = rankCtx
+                )
+            }
 
             if (ranked.isEmpty()) {
                 emit(LaunchState.FallbackManual("Цифровые раздачи пока не найдены", emptyList()))
@@ -259,14 +304,24 @@ class AutoplayOrchestrator(
                     episodeTitle = episodeTitle,
                     restartFromBeginning = restartFromBeginning,
                     onHash = { activeHash = it },
-                    onEmit = { emit(it) }
+                    onEmit = { emit(it) },
+                    overrideStartPositionMs = overrideStartPositionMs
                 )
                 if (session != null) {
-                    persistLaunchHistory(details, session)
-                    pruneIfEmbedded(session.torrentHash)
-                    emit(LaunchState.Ready(session))
+                    val enriched = session.copy(
+                        tmdbDetails = details,
+                        fromManualPicker = false,
+                        triedTorrentKeys = (skipKeys + attempt.release.key + session.torrentLink + session.torrentHash)
+                            .filter { it.isNotBlank() }
+                            .toSet(),
+                        preferredRelease = preferredRelease
+                    )
+                    persistLaunchHistory(details, enriched)
+                    pruneIfEmbedded(enriched.torrentHash)
+                    emit(LaunchState.Ready(enriched))
                     return@flow
                 }
+                skipKeys.add(attempt.release.key)
                 if (activeHash.isNotEmpty()) {
                     torrServerClient.dropTorrent(activeHash)
                     activeHash = ""
@@ -282,90 +337,190 @@ class AutoplayOrchestrator(
         }
     }
 
-    fun launchManualFile(
+    fun launchSelectedTorrent(
         details: TmdbDetails,
-        torrentTitle: String,
-        torrentLink: String,
-        torrentDetails: String?,
-        torrentHash: String,
-        files: List<TorrentFileStat>,
-        selectedFile: TorrentFileStat,
-        ffprobe: List<FfStream>? = null,
+        selected: JacRedResult,
+        allPickerResults: List<JacRedResult>,
         season: Int = 0,
         episode: Int = 0,
         episodeTitle: String = ""
     ): Flow<LaunchState> = flow {
-        emit(LaunchState.StartingServer)
-        if (!torrServerManager.ensureReady()) {
-            emit(LaunchState.FallbackManual("Не удалось запустить встроенный TorrServer", emptyList()))
-            return@flow
-        }
+        var activeHash = ""
+        val skipKeys = mutableSetOf<String>()
+        try {
+            emit(LaunchState.StartingServer)
+            if (!torrServerManager.ensureReady()) {
+                val msg = if (torrServerManager.isExternalMode()) {
+                    val detail = (torrServerManager.state.value as? TorrServerState.Error)?.message
+                    if (!detail.isNullOrBlank()) {
+                        "Не удалось подключиться к внешнему TorrServer: $detail"
+                    } else {
+                        "Не удалось подключиться к внешнему TorrServer"
+                    }
+                } else {
+                    "Не удалось запустить встроенный TorrServer"
+                }
+                emit(LaunchState.FallbackManual(msg, allPickerResults))
+                return@flow
+            }
 
-        val extSubs = EpisodeFileMatcher.findExternalSubtitles(
-            files = files,
-            targetVideo = selectedFile,
-            isSerial = details.isTv,
-            targetSeason = season,
-            targetEpisode = episode
-        ).map { sf ->
-            val label = EpisodeFileMatcher.subtitleLabel(sf.path)
-            ExternalSubtitle(
-                label = label,
-                url = torrServerClient.playUrl(sf.path, torrentHash, sf.id),
-                lang = TrackSelector.detectLang(null, label)
+            val selectedLink = selected.resolvedLink
+            if (selectedLink.isNullOrBlank()) {
+                emit(LaunchState.FallbackManual("Некорректная ссылка на раздачу", allPickerResults))
+                return@flow
+            }
+
+            val settings = settingsRepository.current()
+            val reference = AutoplayRanker.preferenceFrom(selected, details.originalLanguage)
+            var firstFailReason: String? = null
+
+            // 1. Always try the user-selected release first
+            val selectedSource = CandidateSource(
+                title = selected.title,
+                link = selectedLink,
+                details = selected.details,
+                ffprobe = selected.ffprobe
             )
-        }
-
-        val preloadUrl = torrServerClient.preloadUrl(selectedFile.path, torrentHash, selectedFile.id)
-        val statUrl = torrServerClient.statUrl(selectedFile.path, torrentHash, selectedFile.id)
-        val playUrl = torrServerClient.playUrl(selectedFile.path, torrentHash, selectedFile.id)
-
-        val (ok, playlist) = coroutineScope {
-            val playlistDeferred = async {
-                buildPlaylist(details, files, torrentHash, fallbackSeason = season.coerceAtLeast(1))
+            val directSession = tryOpenSource(
+                details = details,
+                source = selectedSource,
+                season = season,
+                episode = episode,
+                episodeTitle = episodeTitle,
+                restartFromBeginning = false,
+                onHash = { activeHash = it },
+                onEmit = { emit(it) },
+                onFailReason = { if (firstFailReason == null) firstFailReason = it }
+            )
+            if (directSession != null) {
+                val enriched = directSession.copy(
+                    tmdbDetails = details,
+                    fromManualPicker = true,
+                    preferredRelease = reference,
+                    triedTorrentKeys = setOf(selected.uniqueKey, selectedLink, directSession.torrentHash)
+                        .filter { it.isNotBlank() }
+                        .toSet()
+                )
+                persistLaunchHistory(details, enriched)
+                pruneIfEmbedded(enriched.torrentHash)
+                emit(LaunchState.Ready(enriched))
+                return@flow
             }
-            val preloaded = preloadTorrent(torrentHash, torrentTitle, preloadUrl, statUrl) { emit(it) }
-            if (!preloaded) {
-                playlistDeferred.cancel()
-                return@coroutineScope false to emptyList()
-            }
-            true to playlistDeferred.await()
-        }
-        if (!ok) {
-            emit(LaunchState.FallbackManual("Таймаут буферизации раздачи", emptyList()))
-            return@flow
-        }
 
-        val startPos = resolveStartPosition(details, season, episode, restart = false)
-        val session = PlaybackSession(
-            mediaKey = details.mediaKey,
-            tmdbId = details.id,
-            mediaType = details.mediaType,
-            title = details.displayTitle,
-            originalTitle = details.displayOriginalTitle,
-            posterPath = details.posterPath,
-            backdropPath = details.backdropPath,
-            year = details.year,
-            rating = details.voteAverage,
-            torrentHash = torrentHash,
-            torrentTitle = torrentTitle,
-            torrentLink = torrentLink,
-            torrentDetails = torrentDetails,
-            fileId = selectedFile.id,
-            filePath = selectedFile.path,
-            streamUrl = playUrl,
-            statUrl = statUrl,
-            externalSubtitles = extSubs,
-            ffprobe = ffprobe,
-            startPositionMs = startPos,
-            season = season,
-            episode = episode,
-            episodeTitle = episodeTitle,
-            playlist = playlist
-        )
-        persistLaunchHistory(details, session)
-        pruneIfEmbedded(session.torrentHash)
-        emit(LaunchState.Ready(session))
+            // Failed — clean up and fall back to similar releases without returning to picker
+            skipKeys.add(selected.uniqueKey)
+            skipKeys.add(selectedLink)
+            if (activeHash.isNotEmpty()) {
+                skipKeys.add(activeHash)
+                torrServerClient.dropTorrent(activeHash)
+                activeHash = ""
+            }
+
+            val pool = if (allPickerResults.any { it.uniqueKey != selected.uniqueKey }) {
+                allPickerResults
+            } else {
+                emit(LaunchState.SearchingReleases)
+                jacRedClient.search(
+                    title = details.displayTitle,
+                    originalTitle = details.displayOriginalTitle,
+                    year = details.year.toIntOrNull() ?: 0,
+                    isSerial = details.isTv
+                )
+            }
+
+            val analyzedPool = pool
+                .map(AutoplayRanker::analyze)
+                .filter { AutoplayRanker.matchesSettings(it, settings.maxQuality, settings.hdrEnabled) }
+
+            val seasonCounts = details.seasons
+                .filter { it.seasonNumber > 0 }
+                .associate { it.seasonNumber to it.episodeCount }
+
+            val rankCtx = RankContext(
+                isSerial = details.isTv,
+                originalLanguage = details.originalLanguage,
+                runtimeMinutes = details.avgRuntimeMinutes,
+                seasonEpisodeCounts = seasonCounts,
+                targetSeason = season,
+                targetEpisode = episode,
+                maxQuality = settings.maxQuality,
+                hdrAllowed = settings.hdrEnabled,
+                skipKeys = skipKeys,
+                sizePreset = settings.torrentSizePreset,
+                audioPreference = settings.audioPreference
+            )
+
+            val similar = AutoplayRanker.rankSimilar(
+                analyzedReleases = analyzedPool,
+                reference = reference,
+                ctx = rankCtx,
+                limit = 3
+            )
+            val candidates = if (similar.size >= 3) {
+                similar
+            } else {
+                val usedKeys = similar.map { it.release.key }.toSet()
+                val extra = AutoplayRanker.rankAnalyzed(
+                    analyzedReleases = analyzedPool,
+                    ctx = rankCtx,
+                    limit = 3
+                ).filter { it.release.key !in usedKeys }
+                (similar + extra).take(3)
+            }
+
+            val reasonPrefix = firstFailReason ?: "Раздача не отвечает"
+            for (attempt in candidates) {
+                currentCoroutineContext().ensureActive()
+                val link = attempt.release.item.resolvedLink ?: continue
+                val src = CandidateSource(
+                    title = attempt.release.title,
+                    link = link,
+                    details = attempt.release.item.details,
+                    ffprobe = attempt.release.item.ffprobe,
+                    note = "Запущена похожая раздача"
+                )
+                val fallbackSession = tryOpenSource(
+                    details = details,
+                    source = src,
+                    season = season,
+                    episode = episode,
+                    episodeTitle = episodeTitle,
+                    restartFromBeginning = false,
+                    onHash = { activeHash = it },
+                    onEmit = { emit(it) },
+                    connectStatusMessage = "$reasonPrefix — пробуем похожую…"
+                )
+                if (fallbackSession != null) {
+                    val enriched = fallbackSession.copy(
+                        tmdbDetails = details,
+                        fromManualPicker = true,
+                        preferredRelease = reference,
+                        note = "Запущена похожая раздача",
+                        triedTorrentKeys = (skipKeys + attempt.release.key + link + fallbackSession.torrentHash)
+                            .filter { it.isNotBlank() }
+                            .toSet()
+                    )
+                    persistLaunchHistory(details, enriched)
+                    pruneIfEmbedded(enriched.torrentHash)
+                    emit(LaunchState.Ready(enriched))
+                    return@flow
+                }
+                skipKeys.add(attempt.release.key)
+                skipKeys.add(link)
+                if (activeHash.isNotEmpty()) {
+                    skipKeys.add(activeHash)
+                    torrServerClient.dropTorrent(activeHash)
+                    activeHash = ""
+                }
+            }
+
+            emit(LaunchState.FallbackManual(firstFailReason ?: "Не удалось запустить раздачу", allPickerResults))
+        } catch (ce: CancellationException) {
+            if (activeHash.isNotEmpty()) {
+                runCatching { torrServerClient.dropTorrent(activeHash) }
+            }
+            throw ce
+        }
     }
 
     private suspend fun pruneIfEmbedded(keepHash: String) {
@@ -382,9 +537,12 @@ class AutoplayOrchestrator(
         episodeTitle: String,
         restartFromBeginning: Boolean,
         onHash: (String) -> Unit,
-        onEmit: suspend (LaunchState) -> Unit
+        onEmit: suspend (LaunchState) -> Unit,
+        overrideStartPositionMs: Long? = null,
+        onFailReason: ((String) -> Unit)? = null,
+        connectStatusMessage: String? = null
     ): PlaybackSession? {
-        onEmit(LaunchState.ConnectingTorrent(source.title))
+        onEmit(LaunchState.ConnectingTorrent(source.title, connectStatusMessage))
         val posterUrl = tmdbClient.imageUrl(details.posterPath, "w342").orEmpty()
         var added = torrServerClient.addTorrent(
             link = source.link,
@@ -405,9 +563,13 @@ class AutoplayOrchestrator(
         }
         if (added == null) {
             runCatching { Log.w(TAG, "addTorrent returned null for '${source.title}'") }
+            onFailReason?.invoke("Раздача не отвечает")
             return null
         }
-        val hash = added.hash.takeIf { it.isNotBlank() } ?: return null
+        val hash = added.hash.takeIf { it.isNotBlank() } ?: run {
+            onFailReason?.invoke("Раздача не отвечает")
+            return null
+        }
         onHash(hash)
         runCatching { Log.i(TAG, "addTorrent ok: hash=$hash initialFiles=${added.fileStats.size} title='${source.title}'") }
 
@@ -426,7 +588,8 @@ class AutoplayOrchestrator(
                     if (status.activePeers > 0 || status.totalPeers > 0) {
                         onEmit(
                             LaunchState.ConnectingTorrent(
-                                "${source.title}\nПиры: ${status.activePeers}/${status.totalPeers}"
+                                "${source.title}\nПиры: ${status.activePeers}/${status.totalPeers}",
+                                connectStatusMessage
                             )
                         )
                     }
@@ -435,6 +598,7 @@ class AutoplayOrchestrator(
         }
         if (files.isEmpty()) {
             runCatching { Log.w(TAG, "No file_stats received for hash=$hash within 25s") }
+            onFailReason?.invoke("Раздача не отвечает")
             return null
         }
 
@@ -444,13 +608,24 @@ class AutoplayOrchestrator(
             files.firstOrNull { it.id == fid }
         }
         val target = preferredMatch ?: if (details.isTv) {
-            EpisodeFileMatcher.selectEpisodeFile(files, season, episode)
+            EpisodeFileMatcher.selectEpisodeFile(files, season, episode) ?: run {
+                runCatching { Log.w(TAG, "Episode not matched in hash=$hash (files=${files.size}, S${season}E${episode})") }
+                onFailReason?.invoke("В выбранной раздаче не найдена S%02dE%02d".format(season, episode))
+                return null
+            }
         } else {
-            EpisodeFileMatcher.selectMainMovieFile(files)
-                ?: EpisodeFileMatcher.videoFiles(files).maxByOrNull { it.length }
-        } ?: run {
-            runCatching { Log.w(TAG, "Target file not matched in hash=$hash (files=${files.size}, S${season}E${episode})") }
-            return null
+            val movieMatch = EpisodeFileMatcher.selectMovieFileForDetails(
+                files = files,
+                title = details.displayTitle,
+                originalTitle = details.displayOriginalTitle,
+                year = details.year
+            )
+            if (movieMatch == null || !movieMatch.confident) {
+                runCatching { Log.w(TAG, "Movie not confidently matched in hash=$hash (files=${files.size}, '${details.displayTitle}')") }
+                onFailReason?.invoke("В выбранной раздаче не найден нужный фильм")
+                return null
+            }
+            movieMatch.file
         }
         runCatching { Log.i(TAG, "Matched target file id=${target.id} path='${target.path}' (${files.size} files)") }
 
@@ -471,6 +646,7 @@ class AutoplayOrchestrator(
         }
         if (!buffered) {
             runCatching { Log.w(TAG, "preloadTorrent timed out for hash=$hash") }
+            onFailReason?.invoke("Раздача не отвечает")
             return null
         }
 
@@ -489,7 +665,8 @@ class AutoplayOrchestrator(
             )
         }
 
-        val startPos = resolveStartPosition(details, season, episode, restartFromBeginning)
+        val startPos = overrideStartPositionMs?.coerceAtLeast(0L)
+            ?: resolveStartPosition(details, season, episode, restartFromBeginning)
         val resolvedEpTitle = episodeTitle.ifBlank {
             playlist.firstOrNull { it.season == season && it.episode == episode }?.title.orEmpty()
         }

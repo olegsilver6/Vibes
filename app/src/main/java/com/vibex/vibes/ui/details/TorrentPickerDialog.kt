@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,17 +53,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import com.vibex.vibes.data.jacred.JacRedResult
-import com.vibex.vibes.domain.autoplay.EpisodeFileMatcher
-import com.vibex.vibes.torrserver.TorrentFileStat
+import com.vibex.vibes.ui.components.FrostedModalOverlay
 import com.vibex.vibes.ui.components.GlassActionButton
-import com.vibex.vibes.ui.components.GlassSurfaceTint
 import com.vibex.vibes.ui.components.PillShape
-import com.vibex.vibes.ui.components.RegisterModalBackdropBlur
-import com.vibex.vibes.ui.components.modalDialogScrimColor
+import com.vibex.vibes.ui.components.frostedModalSurface
 import com.vibex.vibes.ui.theme.VibesColors
 import com.vibex.vibes.ui.theme.opticalButtonText
 import com.vibex.vibes.ui.util.FormatUtils
@@ -80,16 +76,13 @@ fun TorrentPickerDialog(
     title: String,
     isLoading: Boolean,
     results: List<JacRedResult>,
-    selectedTorrent: JacRedResult?,
-    files: List<TorrentFileStat>,
-    isLoadingFiles: Boolean,
     errorMessage: String?,
     onSelectTorrent: (JacRedResult) -> Unit,
-    onSelectFile: (TorrentFileStat) -> Unit,
-    onBackToList: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    targetEpisodeLabel: String? = null
 ) {
     val firstRowFocus = remember { FocusRequester() }
+    val closeBtnFocus = remember { FocusRequester() }
     val torrentListState = rememberLazyListState()
     val allEntries = remember(results) { TorrentPickerFilter.prepare(results) }
     val availableQualities = remember(allEntries) { TorrentPickerFilter.availableQualities(allEntries) }
@@ -118,40 +111,36 @@ fun TorrentPickerDialog(
         torrentListState.scrollToItem(0)
     }
 
-    LaunchedEffect(isLoading, isLoadingFiles, selectedTorrent, allEntries.size, files.size) {
-        if (!isLoading && !isLoadingFiles) {
-            val hasItems = if (selectedTorrent != null) {
-                EpisodeFileMatcher.videoFiles(files).isNotEmpty()
+    FrostedModalOverlay(
+        onDismiss = onDismiss,
+        initialFocusRequester = closeBtnFocus
+    ) {
+        LaunchedEffect(isLoading, allEntries.size) {
+            if (isLoading) {
+                repeat(4) {
+                    withFrameNanos { }
+                    if (runCatching { closeBtnFocus.requestFocus() }.isSuccess) return@LaunchedEffect
+                }
             } else {
-                allEntries.isNotEmpty()
-            }
-            if (hasItems) {
-                runCatching { firstRowFocus.requestFocus() }
+                val target = if (allEntries.isNotEmpty()) firstRowFocus else closeBtnFocus
+                repeat(4) {
+                    withFrameNanos { }
+                    if (runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
+                }
             }
         }
-    }
-
-    RegisterModalBackdropBlur()
-
-    Dialog(
-        onDismissRequest = {
-            if (selectedTorrent != null) onBackToList() else onDismiss()
-        },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
+        Column(
             modifier = Modifier
-                .fillMaxSize()
-                .background(modalDialogScrimColor()),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth(0.82f)
+                .fillMaxHeight(0.84f)
+                .frostedModalSurface(RoundedCornerShape(20.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(horizontal = 30.dp, vertical = 26.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth(0.82f)
-                    .fillMaxHeight(0.84f)
-                    .background(GlassSurfaceTint, RoundedCornerShape(20.dp))
-                    .padding(horizontal = 30.dp, vertical = 26.dp)
-            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -163,12 +152,12 @@ fun TorrentPickerDialog(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = if (selectedTorrent == null) "Выбор раздачи" else "Выбор файла",
+                                text = if (!targetEpisodeLabel.isNullOrBlank()) "Выбор раздачи · $targetEpisodeLabel" else "Выбор раздачи",
                                 color = VibesColors.TextPrimary,
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Medium
                             )
-                            if (selectedTorrent == null && !isLoading && allEntries.isNotEmpty()) {
+                            if (!isLoading && allEntries.isNotEmpty()) {
                                 val countLabel = if (filteredEntries.size == allEntries.size) {
                                     "${allEntries.size} раздач"
                                 } else {
@@ -183,7 +172,7 @@ fun TorrentPickerDialog(
                             }
                         }
                         Text(
-                            text = selectedTorrent?.title ?: title,
+                            text = title,
                             color = VibesColors.TextSecondary,
                             fontSize = 12.sp,
                             maxLines = 1,
@@ -192,14 +181,16 @@ fun TorrentPickerDialog(
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     GlassActionButton(
-                        text = if (selectedTorrent == null) "Закрыть" else "Назад",
-                        onClick = { if (selectedTorrent == null) onDismiss() else onBackToList() }
+                        text = "Закрыть",
+                        idleContainerColor = VibesColors.ControlMedium,
+                        modifier = Modifier.focusRequester(closeBtnFocus),
+                        onClick = onDismiss
                     )
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
                 HorizontalDivider(thickness = 0.5.dp, color = VibesColors.GlassBorder)
-                if (selectedTorrent == null && !isLoading && allEntries.size > 1) {
+                if (!isLoading && allEntries.size > 1) {
                     Spacer(modifier = Modifier.height(12.dp))
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -262,46 +253,18 @@ fun TorrentPickerDialog(
                 }
 
                 when {
-                    isLoading || isLoadingFiles -> {
+                    isLoading -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                CircularProgressIndicator(color = Color(0x99FFFFFF), strokeWidth = 1.75.dp, modifier = Modifier.size(26.dp))
+                                CircularProgressIndicator(color = VibesColors.TextSecondary, strokeWidth = 1.75.dp, modifier = Modifier.size(26.dp))
                                 Text(
-                                    text = if (isLoadingFiles) "Получение списка файлов…" else "Поиск раздач…",
+                                    text = "Поиск раздач…",
                                     color = VibesColors.TextSecondary,
                                     fontSize = 12.5.sp
                                 )
-                            }
-                        }
-                    }
-
-                    selectedTorrent != null -> {
-                        val videoFiles = remember(files) { EpisodeFileMatcher.videoFiles(files) }
-                        if (videoFiles.isEmpty()) {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = errorMessage ?: "Видеофайлы в раздаче не найдены",
-                                    color = VibesColors.TextSecondary,
-                                    fontSize = 13.sp
-                                )
-                            }
-                        } else {
-                            LazyColumn(
-                                contentPadding = PaddingValues(vertical = 4.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                itemsIndexed(videoFiles, key = { _, it -> it.id }) { idx, file ->
-                                    PickerRowCard(
-                                        title = EpisodeFileMatcher.fileName(file.path),
-                                        subtitle = FormatUtils.formatBytes(file.length),
-                                        badges = emptyList(),
-                                        modifier = if (idx == 0) Modifier.focusRequester(firstRowFocus) else Modifier,
-                                        onClick = { onSelectFile(file) }
-                                    )
-                                }
                             }
                         }
                     }
@@ -341,36 +304,36 @@ fun TorrentPickerDialog(
                                             analyzed.resolution >= 2160 -> add(
                                                 QualityBadgeSpec(
                                                     label = "4K",
-                                                    bgUnfocused = Color(0x33F59E0B),
-                                                    fgUnfocused = Color(0xFFFBBF24),
-                                                    bgFocused = Color(0xFFD97706),
+                                                    bgUnfocused = VibesColors.Badge4kBg,
+                                                    fgUnfocused = VibesColors.Badge4kFg,
+                                                    bgFocused = VibesColors.Badge4kBgFocused,
                                                     fgFocused = Color.White
                                                 )
                                             )
                                             analyzed.resolution >= 1080 -> add(
                                                 QualityBadgeSpec(
                                                     label = "1080p",
-                                                    bgUnfocused = Color(0x333B82F6),
-                                                    fgUnfocused = Color(0xFF60A5FA),
-                                                    bgFocused = Color(0xFF2563EB),
+                                                    bgUnfocused = VibesColors.Badge1080Bg,
+                                                    fgUnfocused = VibesColors.Badge1080Fg,
+                                                    bgFocused = VibesColors.Badge1080BgFocused,
                                                     fgFocused = Color.White
                                                 )
                                             )
                                             analyzed.resolution >= 720 -> add(
                                                 QualityBadgeSpec(
                                                     label = "720p",
-                                                    bgUnfocused = Color(0x3310B981),
-                                                    fgUnfocused = Color(0xFF34D399),
-                                                    bgFocused = Color(0xFF059669),
+                                                    bgUnfocused = VibesColors.Badge720Bg,
+                                                    fgUnfocused = VibesColors.Badge720Fg,
+                                                    bgFocused = VibesColors.Badge720BgFocused,
                                                     fgFocused = Color.White
                                                 )
                                             )
                                             analyzed.resolution > 0 -> add(
                                                 QualityBadgeSpec(
                                                     label = "SD",
-                                                    bgUnfocused = Color(0x22FFFFFF),
-                                                    fgUnfocused = Color(0xB3FFFFFF),
-                                                    bgFocused = Color(0xFF52525B),
+                                                    bgUnfocused = VibesColors.BadgeSdBg,
+                                                    fgUnfocused = VibesColors.BadgeSdFg,
+                                                    bgFocused = VibesColors.BadgeSdBgFocused,
                                                     fgFocused = Color.White
                                                 )
                                             )
@@ -379,9 +342,9 @@ fun TorrentPickerDialog(
                                             add(
                                                 QualityBadgeSpec(
                                                     label = "DV",
-                                                    bgUnfocused = Color(0x33A855F7),
-                                                    fgUnfocused = Color(0xFFC084FC),
-                                                    bgFocused = Color(0xFF7C3AED),
+                                                    bgUnfocused = VibesColors.BadgeDvBg,
+                                                    fgUnfocused = VibesColors.BadgeDvFg,
+                                                    bgFocused = VibesColors.BadgeDvBgFocused,
                                                     fgFocused = Color.White
                                                 )
                                             )
@@ -389,9 +352,9 @@ fun TorrentPickerDialog(
                                             add(
                                                 QualityBadgeSpec(
                                                     label = "HDR",
-                                                    bgUnfocused = Color(0x33F97316),
-                                                    fgUnfocused = Color(0xFFFB923C),
-                                                    bgFocused = Color(0xFFEA580C),
+                                                    bgUnfocused = VibesColors.BadgeHdrBg,
+                                                    fgUnfocused = VibesColors.BadgeHdrFg,
+                                                    bgFocused = VibesColors.BadgeHdrBgFocused,
                                                     fgFocused = Color.White
                                                 )
                                             )
@@ -415,7 +378,6 @@ fun TorrentPickerDialog(
                     }
                 }
             }
-        }
     }
 }
 
@@ -430,12 +392,12 @@ private fun PickerFilterChip(
     val fg = when {
         focused -> VibesColors.Obsidian
         active -> VibesColors.TextPrimary
-        else -> Color(0xBFFFFFFF)
+        else -> VibesColors.TextChip
     }
     val bg = when {
         focused -> VibesColors.FocusBorder
-        active -> Color(0x33FFFFFF)
-        else -> Color(0x18FFFFFF)
+        active -> VibesColors.ControlSelected
+        else -> VibesColors.ControlIdleSubtle
     }
     Box(
         modifier = Modifier
@@ -498,9 +460,9 @@ private fun PickerRowCard(
         label = "pickerScale"
     )
     // Borderless frosted rows, pure ivory highlight when focused
-    val bg = if (focused) VibesColors.FocusBorder else Color(0x0DFFFFFF)
+    val bg = if (focused) VibesColors.FocusBorder else VibesColors.ControlIdleSubtle
     val titleColor = if (focused) VibesColors.Obsidian else VibesColors.TextPrimary
-    val subColor = if (focused) Color(0xFF555555) else VibesColors.TextSecondary
+    val subColor = if (focused) VibesColors.TextOnFocusSecondary else VibesColors.TextSecondary
 
     Row(
         modifier = modifier

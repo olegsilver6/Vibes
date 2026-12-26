@@ -317,4 +317,182 @@ class AutoplayRankerTest {
         )
         assertEquals("magnet:?xt=urn:btih:origonly", ranked.first().release.key)
     }
+
+    @Test
+    fun rank_penalizesLegacyWebDlRipAviEvenWithMoreSeeders() {
+        val legacyAvi = JacRedResult(
+            title = "Гарри Поттер / Harry Potter / Сезон: 1 / Серии: 1 из 8 [2026, WEB-DLRip] Dub [1.9 GB]",
+            magnetUri = "magnet:?xt=urn:btih:2b9992e96c9b42ff16c436685e6e7a18df54770e&dn=hp_avi",
+            seeders = 500,
+            sizeRaw = (2L * 1024 * 1024 * 1024).toDouble()
+        )
+        val webDlUnknownRes = JacRedResult(
+            title = "Гарри Поттер / Harry Potter / Сезон: 1 / Серии: 1 из 8 [2026, WEB-DL] Dub [3.5 GB]",
+            magnetUri = "magnet:?xt=urn:btih:1111111111111111111111111111111111111111&dn=hp_webdl",
+            seeders = 15,
+            sizeRaw = (3.5 * 1024 * 1024 * 1024)
+        )
+        val webDl720 = JacRedResult(
+            title = "Гарри Поттер / Harry Potter / Сезон: 1 / Серии: 1 из 8 [2026, 720p, WEB-DL] Dub",
+            magnetUri = "magnet:?xt=urn:btih:2222222222222222222222222222222222222222&dn=hp_720",
+            seeders = 10,
+            sizeRaw = (2.5 * 1024 * 1024 * 1024)
+        )
+
+        assertTrue(AutoplayRanker.analyze(legacyAvi).isLegacyRip)
+        assertFalse(AutoplayRanker.analyze(webDlUnknownRes).isLegacyRip)
+
+        val rankedFallbackOnly = AutoplayRanker.rank(
+            results = listOf(legacyAvi, webDlUnknownRes),
+            ctx = RankContext(
+                isSerial = true,
+                originalLanguage = "en",
+                runtimeMinutes = 45,
+                targetSeason = 1,
+                targetEpisode = 1
+            )
+        )
+        assertEquals(webDlUnknownRes.uniqueKey, rankedFallbackOnly.first().release.key)
+
+        val rankedWith720 = AutoplayRanker.rank(
+            results = listOf(legacyAvi, webDl720),
+            ctx = RankContext(
+                isSerial = true,
+                originalLanguage = "en",
+                runtimeMinutes = 45,
+                targetSeason = 1,
+                targetEpisode = 1
+            )
+        )
+        assertEquals(webDl720.uniqueKey, rankedWith720.first().release.key)
+
+        // Legacy rip is still returned as last resort when it's the only non-CAM release
+        val onlyLegacy = AutoplayRanker.rank(
+            results = listOf(legacyAvi),
+            ctx = RankContext(
+                isSerial = true,
+                originalLanguage = "en",
+                runtimeMinutes = 45,
+                targetSeason = 1,
+                targetEpisode = 1
+            )
+        )
+        assertEquals(1, onlyLegacy.size)
+        assertEquals(legacyAvi.uniqueKey, onlyLegacy.first().release.key)
+    }
+
+    @Test
+    fun rank_skipKeysMatchesByBtihInfoHashAcrossMagnetVariants() {
+        val fullMagnet = JacRedResult(
+            title = "Show S01E01 2026 1080p WEB-DL | Dub",
+            magnetUri = "magnet:?xt=urn:btih:2B9992E96C9B42FF16C436685E6E7A18DF54770E&dn=Show&tr=http://tracker",
+            seeders = 100
+        )
+        val other = JacRedResult(
+            title = "Show S01E01 2026 720p WEB-DL | Dub",
+            magnetUri = "magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&dn=Show720",
+            seeders = 20
+        )
+        val ranked = AutoplayRanker.rank(
+            results = listOf(fullMagnet, other),
+            ctx = RankContext(
+                isSerial = true,
+                originalLanguage = "en",
+                runtimeMinutes = 45,
+                targetSeason = 1,
+                targetEpisode = 1,
+                skipKeys = setOf("2b9992e96c9b42ff16c436685e6e7a18df54770e")
+            )
+        )
+        assertEquals(1, ranked.size)
+        assertEquals(other.uniqueKey, ranked.first().release.key)
+    }
+
+    @Test
+    fun rankSimilar_prioritizesMatchingStudioResolutionHdrAndSize() {
+        val gb = 1024.0 * 1024.0 * 1024.0
+        val selected = JacRedResult(
+            title = "Severance S02 2025 2160p WEB-DL HDR10 | LostFilm",
+            magnetUri = "magnet:?xt=urn:btih:1111111111111111111111111111111111111111",
+            seeders = 10,
+            sizeRaw = 20.0 * gb
+        )
+        val sameStudioSimilar = JacRedResult(
+            title = "Severance S02 2025 2160p WEB-DL HDR10 | LostFilm",
+            magnetUri = "magnet:?xt=urn:btih:2222222222222222222222222222222222222222",
+            seeders = 25,
+            sizeRaw = 22.0 * gb
+        )
+        val differentStudio1080Sdr = JacRedResult(
+            title = "Severance S02 2025 1080p WEB-DL | HDRezka",
+            magnetUri = "magnet:?xt=urn:btih:3333333333333333333333333333333333333333",
+            seeders = 90,
+            sizeRaw = 4.0 * gb
+        )
+        val wrongSeason = JacRedResult(
+            title = "Severance S01 2022 2160p WEB-DL HDR10 | LostFilm",
+            magnetUri = "magnet:?xt=urn:btih:4444444444444444444444444444444444444444",
+            seeders = 120,
+            sizeRaw = 20.0 * gb
+        )
+
+        val ref = AutoplayRanker.preferenceFrom(selected, originalLanguage = "en")
+        val ranked = AutoplayRanker.rankSimilar(
+            analyzedReleases = listOf(selected, sameStudioSimilar, differentStudio1080Sdr, wrongSeason)
+                .map(AutoplayRanker::analyze),
+            reference = ref,
+            ctx = RankContext(
+                isSerial = true,
+                originalLanguage = "en",
+                runtimeMinutes = 50,
+                targetSeason = 2,
+                targetEpisode = 3,
+                skipKeys = setOf(selected.uniqueKey)
+            ),
+            limit = 3
+        )
+        assertEquals(2, ranked.size)
+        assertEquals(sameStudioSimilar.uniqueKey, ranked.first().release.key)
+        assertFalse(ranked.any { it.release.key == selected.uniqueKey })
+        assertFalse(ranked.any { it.release.key == wrongSeason.uniqueKey })
+    }
+
+    @Test
+    fun rankSimilar_avoidDecodeFormatDemotesLegacyAviAndDvOnly() {
+        val gb = 1024.0 * 1024.0 * 1024.0
+        val brokenAvi = JacRedResult(
+            title = "Harry Potter S01E01 2026 XviD AVI | Dub",
+            magnetUri = "magnet:?xt=urn:btih:5555555555555555555555555555555555555555",
+            seeders = 50,
+            sizeRaw = 1.0 * gb
+        )
+        val anotherAvi = JacRedResult(
+            title = "Harry Potter S01E01 2026 DVDRip XviD AVI | Dub",
+            magnetUri = "magnet:?xt=urn:btih:6666666666666666666666666666666666666666",
+            seeders = 80,
+            sizeRaw = 1.1 * gb
+        )
+        val cleanWebDl = JacRedResult(
+            title = "Harry Potter S01E01 2026 1080p WEB-DL H264 | Dub",
+            magnetUri = "magnet:?xt=urn:btih:7777777777777777777777777777777777777777",
+            seeders = 15,
+            sizeRaw = 2.0 * gb
+        )
+
+        val ref = AutoplayRanker.preferenceFrom(brokenAvi, originalLanguage = "en")
+            .copy(avoidDecodeFormat = true)
+        val ranked = AutoplayRanker.rankSimilar(
+            analyzedReleases = listOf(brokenAvi, anotherAvi, cleanWebDl).map(AutoplayRanker::analyze),
+            reference = ref,
+            ctx = RankContext(
+                isSerial = true,
+                originalLanguage = "en",
+                runtimeMinutes = 50,
+                targetSeason = 1,
+                targetEpisode = 1,
+                skipKeys = setOf(brokenAvi.uniqueKey)
+            )
+        )
+        assertEquals(cleanWebDl.uniqueKey, ranked.first().release.key)
+    }
 }

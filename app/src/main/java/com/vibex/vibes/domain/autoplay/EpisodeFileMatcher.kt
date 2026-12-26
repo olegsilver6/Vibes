@@ -7,6 +7,11 @@ data class ParsedEpisode(
     val episode: Int
 )
 
+data class MovieFileMatch(
+    val file: TorrentFileStat,
+    val confident: Boolean
+)
+
 object EpisodeFileMatcher {
 
     val VIDEO_EXTENSIONS = setOf(
@@ -18,6 +23,35 @@ object EpisodeFileMatcher {
     val SUBTITLE_EXTENSIONS = setOf("srt", "ass", "ssa", "vtt", "sub", "smi", "sbv")
 
     private val RE_DISC_PATH = Regex("""(^|/)(BDMV|VIDEO_TS)/""", RegexOption.IGNORE_CASE)
+    private val RE_MOVIE_JUNK = Regex(
+        """(^|[^\p{L}\p{N}])(sample|trailer|teaser|bonus|extras?|featurette|making[.\s_-]+of|behind[.\s_-]+the[.\s_-]+scenes|deleted[.\s_-]+scenes?|interview|outtakes|gag[.\s_-]+reel|promo|трейлер|тизер|бонус|доп[.\s_-]*материал\p{L}*|фильм[.\s_-]+о[.\s_-]+фильме|вырезанн\p{L}*)([^\p{L}\p{N}]|$)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val RE_TECH_NOISE = Regex(
+        """(^|[^\p{L}\p{N}])(2160p|1080[pi]|720p|480p|576p|4k|uhd|hdr10\+?|hdr|dovi|dv|sdr|hevc|avc|x264|x265|h\.?264|h\.?265|10bit|8bit|web-?dl|webrip|bdrip|bdremux|remux|blu-?ray|dvdrip|hdtv|ddp\s*5\.1|dd\s*5\.1|dts-?hd|dts|e?ac-?3|aac|flac|truehd|atmos|5\.1|7\.1|2\.0|rus|eng|ukr|sub|dub|mvo|dvo|avo|imax|extended|theatrical|director'?s|director|cut|unrated|remastered|open[.\s_-]+matte|режисс[её]рск\p{L}*|театральн\p{L}*|расширенн\p{L}*|полн\p{L}*|верси\p{L}*|издани\p{L}*)([^\p{L}\p{N}]|$)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val RE_YEAR = Regex("""(?<!\d)(19\d{2}|20\d{2})(?!\d)""")
+    private val RE_LEADING_COLLECTION_INDEX = Regex("""^\s*(\d{1,2})[.\s)_-]+(?=\D)""")
+    private val RE_PART_WORD_ARABIC = Regex(
+        """(?:part|pt|vol|часть|ч\.?)\s*(\d{1,2})(?!\d)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val RE_PART_ARABIC = Regex(
+        """(?<![\d.])(\d{1,2})(?![\d.])(?!\s*(?:p|i|bit|gb|mb|kb|fps|hz|ch|x|мин|min)\b)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val RE_PART_ROMAN_MULTI = Regex(
+        """(^|[^\p{L}\p{N}])(IX|IV|VIII|VII|VI|III|II|X|V)([^\p{L}\p{N}]|$)"""
+    )
+    private val RE_PART_ROMAN_ONE = Regex(
+        """[\p{L}\p{N}]+[\s:_-]+I(?=[\s:._,\-–—()\]]|$)"""
+    )
+    private val RE_WORD_SPLIT = Regex("""[^\p{L}\p{N}]+""")
+    private val TITLE_STOP_WORDS = setOf(
+        "the", "of", "and", "in", "to", "a", "an", "for", "on", "at", "by", "from",
+        "и", "в", "на", "с", "из", "к", "по", "для", "о", "об", "от", "у", "за"
+    )
     private val RE_SXXEXX = Regex("""[Ss](\d{1,2})[.\s_-]*[Ee](\d{1,3})\b""")
     private val RE_XX_X_XX = Regex("""\b(\d{1,2})x(\d{1,3})\b""", RegexOption.IGNORE_CASE)
     private val RE_SEASON_FOLDER = Regex("""(?:season|сезон|s)[.\s_-]*(\d{1,2})\b""", RegexOption.IGNORE_CASE)
@@ -49,6 +83,217 @@ object EpisodeFileMatcher {
         if (fileExt(main.path) in DISC_EXTENSIONS) return null
         if (RE_DISC_PATH.containsMatchIn(main.path.replace('\\', '/'))) return null
         return main
+    }
+
+    fun selectMovieFileForDetails(
+        files: List<TorrentFileStat>,
+        title: String,
+        originalTitle: String = "",
+        year: String = ""
+    ): MovieFileMatch? {
+        val allVideos = videoFiles(files)
+        if (allVideos.isEmpty()) return null
+
+        val nonJunk = allVideos.filterNot {
+            RE_MOVIE_JUNK.containsMatchIn(it.path.replace('\\', '/'))
+        }.ifEmpty { allVideos }
+
+        if (nonJunk.size == 1) {
+            return MovieFileMatch(nonJunk.first(), confident = true)
+        }
+
+        val allDisc = nonJunk.all {
+            fileExt(it.path) in DISC_EXTENSIONS || RE_DISC_PATH.containsMatchIn(it.path.replace('\\', '/'))
+        }
+        if (allDisc) {
+            return MovieFileMatch(nonJunk.maxBy { it.length }, confident = true)
+        }
+
+        val maxLen = nonJunk.maxOf { it.length }
+        val candidates = if (maxLen > 0L) {
+            nonJunk.filter { it.length >= (maxLen * 0.25).toLong() }.ifEmpty { nonJunk }
+        } else {
+            nonJunk
+        }
+        if (candidates.size == 1) {
+            return MovieFileMatch(candidates.first(), confident = true)
+        }
+
+        val targetYear = year.trim().toIntOrNull()?.takeIf { it in 1900..2099 }
+            ?: RE_YEAR.find(title)?.groupValues?.get(1)?.toIntOrNull()
+        val targetPart = extractPartNumber(title) ?: extractPartNumber(originalTitle)
+        val ruWords = extractTitleWords(title)
+        val enWords = extractTitleWords(originalTitle)
+        val allTargetWords = ruWords + enWords
+
+        data class ScoredCandidate(
+            val file: TorrentFileStat,
+            val score: Double,
+            val yearConflict: Boolean,
+            val partConflict: Boolean
+        )
+
+        val scored = candidates.map { file ->
+            val normalized = file.path.replace('\\', '/')
+            val segments = normalized.split('/').filter { it.isNotBlank() }
+            val rawBase = baseName(normalized)
+            val rawLastTwo = buildString {
+                if (segments.size >= 2) {
+                    append(segments[segments.size - 2])
+                    append(' ')
+                }
+                append(rawBase)
+            }
+            val cleanedName = cleanMovieText(rawBase)
+            val cleanedLastTwo = cleanMovieText(rawLastTwo)
+            val leadingIndex = extractLeadingCollectionIndex(rawBase)
+            val baseWithoutLeading = rawBase.replace(RE_LEADING_COLLECTION_INDEX, "")
+            val cleanedWithoutLeading = cleanMovieText(baseWithoutLeading)
+
+            var score = 0.0
+            var yearConflict = false
+            var partConflict = false
+
+            // 1. Year signal (strongest)
+            val fileYears = RE_YEAR.findAll(rawLastTwo)
+                .mapNotNull { it.groupValues[1].toIntOrNull() }
+                .filter { it != 2160 && it != 1080 }
+                .toList()
+            if (targetYear != null && fileYears.isNotEmpty()) {
+                when {
+                    targetYear in fileYears -> score += 50.0
+                    fileYears.any { kotlin.math.abs(it - targetYear) == 1 } -> score += 20.0
+                    else -> {
+                        score -= 60.0
+                        yearConflict = true
+                    }
+                }
+            }
+
+            // 2. Part / sequel number signal
+            val explicitPart = extractPartNumber(cleanedWithoutLeading)
+            if (targetPart != null) {
+                when {
+                    explicitPart == targetPart -> score += 45.0
+                    explicitPart != null && explicitPart != targetPart -> {
+                        score -= 55.0
+                        partConflict = true
+                    }
+                    leadingIndex == targetPart -> score += 25.0
+                    targetPart > 1 && explicitPart == null -> score -= 20.0
+                }
+            } else {
+                when {
+                    explicitPart != null && explicitPart >= 2 -> {
+                        score -= 50.0
+                        partConflict = true
+                    }
+                    explicitPart == 1 || leadingIndex == 1 -> score += 20.0
+                    else -> score += 10.0
+                }
+            }
+
+            // 3. Distinctive title word overlap (RU and EN)
+            val candidateWords = extractTitleWords(cleanedLastTwo)
+            if (candidateWords.isNotEmpty() && allTargetWords.isNotEmpty()) {
+                val ruOverlap = if (ruWords.isNotEmpty()) {
+                    val matched = ruWords.count { it in candidateWords }
+                    if (matched > 0) matched.toDouble() / ruWords.size.toDouble() else 0.0
+                } else 0.0
+                val enOverlap = if (enWords.isNotEmpty()) {
+                    val matched = enWords.count { it in candidateWords }
+                    if (matched > 0) matched.toDouble() / enWords.size.toDouble() else 0.0
+                } else 0.0
+                val bestRecall = maxOf(ruOverlap, enOverlap)
+                if (bestRecall > 0.0) {
+                    val extraDistinctive = candidateWords.count { it !in allTargetWords }.coerceAtMost(4)
+                    score += bestRecall * 40.0 - extraDistinctive * 5.0
+                }
+            }
+
+            ScoredCandidate(
+                file = file,
+                score = score,
+                yearConflict = yearConflict,
+                partConflict = partConflict
+            )
+        }
+
+        val bestScore = scored.maxOf { it.score }
+        // Tie-breaker: within 5 points (e.g. Theatrical vs Director's Cut), choose largest file
+        val winner = scored
+            .filter { bestScore - it.score <= 5.0 }
+            .maxBy { it.file.length }
+
+        val confident = !(
+            (winner.yearConflict && winner.partConflict) ||
+                (winner.yearConflict && bestScore < 0.0) ||
+                (winner.partConflict && bestScore < 0.0)
+            )
+        return MovieFileMatch(winner.file, confident = confident)
+    }
+
+    private fun cleanMovieText(raw: String): String {
+        var s = raw.replace('_', ' ').replace('.', ' ')
+        repeat(2) {
+            s = RE_TECH_NOISE.replace(s, " ")
+        }
+        return s.replace(Regex("""\s+"""), " ").trim()
+    }
+
+    private fun extractLeadingCollectionIndex(fileBaseName: String): Int? =
+        RE_LEADING_COLLECTION_INDEX.find(fileBaseName)?.groupValues?.get(1)?.toIntOrNull()
+            ?.takeIf { it in 1..20 }
+
+    internal fun extractPartNumber(text: String): Int? {
+        if (text.isBlank()) return null
+        val noYears = RE_YEAR.replace(text, " ")
+        val normalized = noYears.replace('_', ' ').replace('.', ' ')
+
+        RE_PART_WORD_ARABIC.find(normalized)?.groupValues?.get(1)?.toIntOrNull()
+            ?.takeIf { it in 1..15 }
+            ?.let { return it }
+
+        RE_PART_ROMAN_MULTI.find(normalized)?.groupValues?.get(2)
+            ?.let(::romanToInt)
+            ?.let { return it }
+
+        if (RE_PART_ROMAN_ONE.containsMatchIn(normalized)) {
+            return 1
+        }
+
+        // Arabic sequel number (prefer the last match like "Spider-Man 2" or "Dune Part 2", skipping 4-digit years)
+        val arabic = RE_PART_ARABIC.findAll(normalized)
+            .mapNotNull { it.groupValues[1].toIntOrNull() }
+            .filter { it in 1..15 }
+            .toList()
+        return arabic.lastOrNull()
+    }
+
+    private fun romanToInt(roman: String): Int? = when (roman) {
+        "I" -> 1
+        "II" -> 2
+        "III" -> 3
+        "IV" -> 4
+        "V" -> 5
+        "VI" -> 6
+        "VII" -> 7
+        "VIII" -> 8
+        "IX" -> 9
+        "X" -> 10
+        else -> null
+    }
+
+    private fun extractTitleWords(text: String): Set<String> {
+        if (text.isBlank()) return emptySet()
+        val noYears = RE_YEAR.replace(text, " ")
+        return RE_WORD_SPLIT.split(noYears.lowercase())
+            .filter { token ->
+                token.length >= 2 &&
+                    token !in TITLE_STOP_WORDS &&
+                    !token.all { it.isDigit() }
+            }
+            .toSet()
     }
 
     fun parseEpisodeFromPath(path: String, fallbackSeason: Int = 1): ParsedEpisode? {

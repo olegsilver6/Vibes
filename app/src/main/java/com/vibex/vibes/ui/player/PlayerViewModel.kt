@@ -11,7 +11,9 @@ import com.vibex.vibes.data.settings.SubtitleColor
 import com.vibex.vibes.data.settings.SubtitleSize
 import com.vibex.vibes.data.skip.SkipSegment
 import com.vibex.vibes.data.skip.SkipSegmentType
+import com.vibex.vibes.domain.autoplay.AutoplayRanker
 import com.vibex.vibes.domain.autoplay.EpisodePlaylistItem
+import com.vibex.vibes.domain.autoplay.LaunchState
 import com.vibex.vibes.domain.autoplay.ManualIntroPref
 import com.vibex.vibes.domain.autoplay.MediaTrackCandidate
 import com.vibex.vibes.domain.autoplay.PlaybackCompletion
@@ -76,11 +78,34 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _manualIntro = MutableStateFlow<ManualIntroPref?>(null)
     val manualIntro: StateFlow<ManualIntroPref?> = _manualIntro.asStateFlow()
 
+    private val _fallbackStatus = MutableStateFlow<String?>(null)
+    val fallbackStatus: StateFlow<String?> = _fallbackStatus.asStateFlow()
+
+    private val _fallbackNotice = MutableStateFlow<String?>(null)
+    val fallbackNotice: StateFlow<String?> = _fallbackNotice.asStateFlow()
+
+    private val _reconnectTrigger = MutableStateFlow(0)
+    val reconnectTrigger: StateFlow<Int> = _reconnectTrigger.asStateFlow()
+
+    private val _terminalError = MutableStateFlow<String?>(null)
+    val terminalError: StateFlow<String?> = _terminalError.asStateFlow()
+
     private var skipJob: Job? = null
     private var preloadNextJob: Job? = null
+    private var fallbackJob: Job? = null
     private var preloadedNextFileId: Int = -1
     private var cachedImdbTmdbId: Int = 0
     private var cachedImdbId: String? = null
+    private var playbackConfirmed = false
+    private var currentSessionFailed = false
+    private var fallbackAttempts = 0
+    private var midPlaybackRetryUsed = false
+
+    fun isPlaybackConfirmed(): Boolean = playbackConfirmed
+
+    fun clearFallbackNotice() {
+        _fallbackNotice.value = null
+    }
 
     fun updateProgress(positionMs: Long, durationMs: Long, bufferedMs: Long) {
         val safePos = positionMs.coerceAtLeast(0L)
@@ -115,6 +140,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         _session.value = initialSession
         _progress.value = PlaybackProgress(positionMs = initialSession.startPositionMs)
+        _fallbackStatus.value = null
+        _fallbackNotice.value = initialSession.note?.takeIf { it.isNotBlank() }
+        _terminalError.value = null
+        playbackConfirmed = false
+        currentSessionFailed = false
+        fallbackAttempts = 0
+        midPlaybackRetryUsed = false
+        fallbackJob?.cancel()
+        fallbackJob = null
         preloadedNextFileId = -1
         preloadNextJob?.cancel()
         preloadNextJob = null
@@ -221,6 +255,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         )
         _session.value = updated
         _progress.value = PlaybackProgress()
+        currentSessionFailed = false
+        playbackConfirmed = false
+        midPlaybackRetryUsed = false
         preloadedNextFileId = -1
         preloadNextJob?.cancel()
         preloadNextJob = null
@@ -358,7 +395,158 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun markPlaybackConfirmed() {
+        if (!currentSessionFailed) {
+            playbackConfirmed = true
+        }
+    }
+
+    fun clearFailedTorrentFromHistory(failed: PlaybackSession) {
+        viewModelScope.launch {
+            val existing = historyDao.getByKey(failed.mediaKey) ?: return@launch
+            val sameHash = failed.torrentHash.isNotBlank() &&
+                existing.lastTorrentHash.equals(failed.torrentHash, ignoreCase = true)
+            val sameLink = failed.torrentLink.isNotBlank() &&
+                existing.lastTorrentLink == failed.torrentLink
+            if (sameHash || sameLink) {
+                historyDao.upsert(
+                    existing.copy(
+                        lastTorrentTitle = null,
+                        lastTorrentLink = null,
+                        lastTorrentDetails = null,
+                        lastTorrentHash = null,
+                        lastFileId = 0,
+                        lastFilePath = null
+                    )
+                )
+            }
+        }
+    }
+
+    fun retryCurrentSession(currentPositionMs: Long = _progress.value.positionMs) {
+        val cur = _session.value ?: return
+        fallbackJob?.cancel()
+        fallbackJob = null
+        currentSessionFailed = false
+        _fallbackStatus.value = null
+        _terminalError.value = null
+        _session.value = cur.copy(startPositionMs = currentPositionMs.coerceAtLeast(0L))
+        _reconnectTrigger.update { it + 1 }
+    }
+
+    fun handlePlaybackError(errorCodeName: String, currentPositionMs: Long = _progress.value.positionMs) {
+        if (currentSessionFailed) return
+        currentSessionFailed = true
+        val failed = _session.value ?: return
+        val resumePosMs = currentPositionMs.coerceAtLeast(0L)
+        if (!playbackConfirmed) {
+            clearFailedTorrentFromHistory(failed)
+        }
+
+        // Level 1: One silent reconnect at the same position on mid-playback drops
+        if (playbackConfirmed && !midPlaybackRetryUsed) {
+            midPlaybackRetryUsed = true
+            fallbackJob?.cancel()
+            fallbackJob = viewModelScope.launch {
+                _terminalError.value = null
+                _fallbackStatus.value = "Потеряна связь с потоком — переподключаемся…"
+                runCatching { tsManager.ensureReady() }
+                currentSessionFailed = false
+                _fallbackStatus.value = null
+                _session.value = failed.copy(startPositionMs = resumePosMs)
+                _reconnectTrigger.update { it + 1 }
+            }
+            return
+        }
+
+        // Level 2: Similarity-guided auto-fallback (both auto and manually selected torrents)
+        val details = failed.tmdbDetails
+        val canFallback = details != null && fallbackAttempts < MAX_FALLBACK_ATTEMPTS
+
+        if (!canFallback) {
+            _fallbackStatus.value = null
+            _terminalError.value = "Ошибка воспроизведения: $errorCodeName"
+            return
+        }
+        val detailsForFallback = details!!
+
+        fallbackAttempts++
+        val attemptNum = fallbackAttempts
+        val nextSkip = buildSet {
+            addAll(failed.triedTorrentKeys)
+            if (failed.torrentLink.isNotBlank()) add(failed.torrentLink)
+            if (failed.torrentHash.isNotBlank()) {
+                add(failed.torrentHash)
+                add("magnet:?xt=urn:btih:${failed.torrentHash}")
+            }
+        }
+        val isDecodeError = errorCodeName.contains("DECOD", ignoreCase = true) ||
+            errorCodeName.contains("AUDIO_TRACK", ignoreCase = true)
+        val reference = (
+            failed.preferredRelease ?: AutoplayRanker.preferenceFromTitle(
+                title = failed.torrentTitle,
+                detailsUrl = failed.torrentDetails,
+                originalLanguage = detailsForFallback.originalLanguage
+            )
+            ).copy(avoidDecodeFormat = isDecodeError)
+        val overridePos = if (playbackConfirmed) resumePosMs else null
+
+        fallbackJob?.cancel()
+        fallbackJob = viewModelScope.launch {
+            _terminalError.value = null
+            _fallbackStatus.value = "Ошибка воспроизведения ($errorCodeName) — подбираем похожую раздачу…"
+            if (failed.torrentHash.isNotBlank()) {
+                runCatching { tsClient.dropTorrent(failed.torrentHash) }
+            }
+            app.autoplayOrchestrator.launchAutoplay(
+                details = detailsForFallback,
+                season = failed.season,
+                episode = failed.episode,
+                episodeTitle = failed.episodeTitle,
+                extraSkipKeys = nextSkip,
+                skipHistory = true,
+                preferredRelease = reference,
+                overrideStartPositionMs = overridePos
+            ).collect { st ->
+                when (st) {
+                    is LaunchState.StartingServer,
+                    is LaunchState.SearchingReleases -> {
+                        _fallbackStatus.value = "Ищем похожую раздачу (попытка $attemptNum/$MAX_FALLBACK_ATTEMPTS)…"
+                    }
+                    is LaunchState.ConnectingTorrent -> {
+                        _fallbackStatus.value = "Подключаемся: ${st.title.take(56)}"
+                    }
+                    is LaunchState.Buffering -> {
+                        _fallbackStatus.value = "Буферизация похожей раздачи (${(st.progress * 100).toInt()}%)..."
+                    }
+                    is LaunchState.Ready -> {
+                        val nextSession = st.session
+                        app.activePlaybackSession = nextSession
+                        currentSessionFailed = false
+                        playbackConfirmed = false
+                        midPlaybackRetryUsed = false
+                        preloadedNextFileId = -1
+                        preloadNextJob?.cancel()
+                        preloadNextJob = null
+                        _fallbackStatus.value = null
+                        _fallbackNotice.value = "Переключено на похожую раздачу"
+                        _terminalError.value = null
+                        _progress.value = PlaybackProgress(positionMs = nextSession.startPositionMs)
+                        _session.value = nextSession
+                        fetchSkipSegments(nextSession)
+                    }
+                    is LaunchState.FallbackManual -> {
+                        _fallbackStatus.value = null
+                        _terminalError.value = "Ошибка воспроизведения: $errorCodeName\n${st.reason}"
+                    }
+                    LaunchState.Idle -> Unit
+                }
+            }
+        }
+    }
+
     fun saveProgress(positionMs: Long, durationMs: Long, forceCompleted: Boolean = false) {
+        if (currentSessionFailed && !playbackConfirmed) return
         val s = _session.value ?: return
         val outroStartMs = _skipSegments.value.firstOrNull { it.type == SkipSegmentType.OUTRO }?.startMs
         val percent = if (forceCompleted) {
@@ -469,6 +657,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun releaseTorrent() {
+        fallbackJob?.cancel()
+        fallbackJob = null
         tsManager.setPlayingActive(false)
         val hash = _session.value?.torrentHash.orEmpty()
         if (hash.isNotBlank()) {
@@ -477,7 +667,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        fallbackJob?.cancel()
+        fallbackJob = null
         tsManager.setPlayingActive(false)
         super.onCleared()
+    }
+
+    companion object {
+        private const val MAX_FALLBACK_ATTEMPTS = 3
     }
 }

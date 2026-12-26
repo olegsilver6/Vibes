@@ -159,6 +159,7 @@ private data class ExoTrackEntry(
 fun PlayerScreen(
     initialSession: PlaybackSession,
     onExit: () -> Unit,
+    onOpenPicker: ((season: Int, episode: Int) -> Unit)? = null,
     vm: PlayerViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -190,7 +191,13 @@ fun PlayerScreen(
 
     var isPlaying by remember { mutableStateOf(true) }
     var isBuffering by remember { mutableStateOf(true) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val fallbackStatus by vm.fallbackStatus.collectAsState()
+    val fallbackNotice by vm.fallbackNotice.collectAsState()
+    val reconnectTrigger by vm.reconnectTrigger.collectAsState()
+    val terminalError by vm.terminalError.collectAsState()
+    var readyPlayingTicks by remember { mutableIntStateOf(0) }
+    var startSeekCheckedForUrl by remember { mutableStateOf("") }
+    val errorPrimaryBtnFocus = remember { FocusRequester() }
 
     var audioTracks by remember { mutableStateOf<List<ExoTrackEntry>>(emptyList()) }
     var subtitleTracks by remember { mutableStateOf<List<ExoTrackEntry>>(emptyList()) }
@@ -260,7 +267,7 @@ fun PlayerScreen(
             .build()
 
         ExoPlayer.Builder(context, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory, VibesExtractorsFactory()))
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .build()
@@ -325,8 +332,9 @@ fun PlayerScreen(
         exoPlayer.trackSelectionParameters = builder.build()
     }
 
-    LaunchedEffect(activeSession.streamUrl) {
-        errorMessage = null
+    LaunchedEffect(activeSession.streamUrl, reconnectTrigger) {
+        readyPlayingTicks = 0
+        startSeekCheckedForUrl = ""
         autoTracksAppliedForFile = ""
         dismissedSkipStarts = emptySet()
         activeSkipSegment = null
@@ -340,6 +348,13 @@ fun PlayerScreen(
         }
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
+    }
+
+    LaunchedEffect(fallbackNotice) {
+        if (fallbackNotice != null) {
+            delay(3500)
+            vm.clearFallbackNotice()
+        }
     }
 
     LaunchedEffect(isManualIntroEligible, manualIntro) {
@@ -433,9 +448,23 @@ fun PlayerScreen(
                 }
                 val cur = vm.session.value ?: initialSession
                 Log.i("VibesPlayer", "Playback state: $stateName (${cur.title} S${cur.season}E${cur.episode})")
+                if (playbackState == Player.STATE_READY && startSeekCheckedForUrl != cur.streamUrl) {
+                    startSeekCheckedForUrl = cur.streamUrl
+                    val dur = exoPlayer.duration
+                    if (cur.startPositionMs > 0L && dur > 0L && cur.startPositionMs >= dur - 3_000L) {
+                        Log.i("VibesPlayer", "Saved startPositionMs=${cur.startPositionMs} exceeds duration=$dur — restarting from 0")
+                        exoPlayer.seekTo(0L)
+                    }
+                }
                 if (playbackState == Player.STATE_ENDED) {
                     val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
                     val curDur = exoPlayer.duration.coerceAtLeast(0L)
+                    if (!vm.isPlaybackConfirmed() && cur.startPositionMs > 0L && curDur > 0L && cur.startPositionMs >= curDur - 3_000L) {
+                        Log.i("VibesPlayer", "Ended immediately due to startPositionMs=${cur.startPositionMs} >= duration=$curDur — restarting from 0")
+                        exoPlayer.seekTo(0L)
+                        exoPlayer.playWhenReady = true
+                        return
+                    }
                     val next = vm.nextEpisode()
                     if (next != null) {
                         vm.switchToEpisode(next, curPos, curDur, markCurrentWatched = true)
@@ -449,7 +478,10 @@ fun PlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 Log.e("VibesPlayer", "Player error: ${error.errorCodeName}: ${error.message}", error)
-                errorMessage = "Ошибка воспроизведения: ${error.errorCodeName}"
+                readyPlayingTicks = 0
+                val lastPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                exoPlayer.stop()
+                vm.handlePlaybackError(error.errorCodeName, lastPos)
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -594,6 +626,18 @@ fun PlayerScreen(
                     Log.i("VibesPlayer", "Manual intro candidate: dur=${it.durationMs}ms start=${it.startMs}ms")
                     pendingIntroPrompt = it
                 }
+            }
+            if (exoPlayer.playbackState == Player.STATE_READY &&
+                exoPlayer.isPlaying &&
+                vm.terminalError.value == null &&
+                vm.fallbackStatus.value == null
+            ) {
+                readyPlayingTicks++
+                if (readyPlayingTicks >= 5) {
+                    vm.markPlaybackConfirmed()
+                }
+            } else {
+                readyPlayingTicks = 0
             }
             tick++
             if (tick % 10 == 0 && dur > 0L) {
@@ -884,31 +928,116 @@ fun PlayerScreen(
         )
 
         // Buffering spinner with isolated live torrent stats collection
-        if (isBuffering && errorMessage == null) {
+        if (isBuffering && terminalError == null && fallbackStatus == null) {
             BufferingBadgeOverlay(
                 statsFlow = vm.stats,
                 modifier = Modifier.align(Alignment.Center)
             )
         }
 
-        // Error overlay
-        if (errorMessage != null) {
+        // Auto-fallback overlay while switching to next candidate after startup error
+        if (fallbackStatus != null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xD9000000)),
+                    .background(VibesColors.PlayerOverlayScrim),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.padding(horizontal = 48.dp)
                 ) {
-                    Text(text = errorMessage.orEmpty(), color = VibesColors.Danger, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    GlassActionButton(text = "Выход", primary = true, onClick = {
-                        vm.releaseTorrent()
-                        onExit()
-                    })
+                    CircularProgressIndicator(
+                        color = VibesColors.TextPrimary,
+                        strokeWidth = 3.dp,
+                        modifier = Modifier.size(36.dp)
+                    )
+                    Text(
+                        text = fallbackStatus.orEmpty(),
+                        color = VibesColors.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
+            }
+        }
+
+        // Error overlay
+        if (terminalError != null) {
+            LaunchedEffect(terminalError) {
+                runCatching { errorPrimaryBtnFocus.requestFocus() }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(VibesColors.PlayerOverlayScrim),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.padding(horizontal = 48.dp)
+                ) {
+                    Text(
+                        text = terminalError.orEmpty(),
+                        color = VibesColors.Danger,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        GlassActionButton(
+                            text = "Повторить",
+                            primary = true,
+                            modifier = Modifier.focusRequester(errorPrimaryBtnFocus),
+                            onClick = {
+                                vm.retryCurrentSession(exoPlayer.currentPosition.coerceAtLeast(0L))
+                            }
+                        )
+                        if (onOpenPicker != null) {
+                            GlassActionButton(
+                                text = "Выбрать раздачу",
+                                primary = false,
+                                onClick = {
+                                    val cur = vm.session.value ?: activeSession
+                                    vm.releaseTorrent()
+                                    onOpenPicker(cur.season, cur.episode)
+                                }
+                            )
+                        }
+                        GlassActionButton(
+                            text = "Выход",
+                            primary = false,
+                            onClick = {
+                                vm.releaseTorrent()
+                                onExit()
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Brief auto-dismissing notice when switched to a similar release
+        AnimatedVisibility(
+            visible = fallbackNotice != null && terminalError == null && fallbackStatus == null,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(260)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 28.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .background(VibesColors.GlassPillDark, RoundedCornerShape(50))
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = fallbackNotice.orEmpty(),
+                    color = VibesColors.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
             }
         }
 
@@ -921,7 +1050,7 @@ fun PlayerScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .background(Color(0x8814171F), RoundedCornerShape(50))
+                    .background(VibesColors.GlassPillDark, RoundedCornerShape(50))
                     .padding(horizontal = 22.dp, vertical = 9.dp)
             ) {
                 Text(
@@ -1143,7 +1272,7 @@ fun PlayerScreen(
                             }
 
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Размер", color = Color(0x80FFFFFF), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                Text("Размер", color = VibesColors.TextCaption, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     SubtitleSize.entries.forEachIndexed { idx, sz ->
                                         val shortLabel = when (sz) {
@@ -1159,7 +1288,7 @@ fun PlayerScreen(
                                         ) { vm.setSubtitleSize(sz) }
                                     }
                                 }
-                                Text("Цвет", color = Color(0x80FFFFFF), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                Text("Цвет", color = VibesColors.TextCaption, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     SubtitleColor.entries.forEachIndexed { idx, c ->
                                         MiniChip(
@@ -1211,18 +1340,18 @@ private fun BufferingBadgeOverlay(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         CircularProgressIndicator(
-            color = Color(0xD9FFFFFF),
+            color = VibesColors.TextBody,
             strokeWidth = 2.dp,
             modifier = Modifier.size(36.dp)
         )
         Box(
             modifier = Modifier
-                .background(Color(0x8814171F), RoundedCornerShape(50))
+                .background(VibesColors.GlassPillDark, RoundedCornerShape(50))
                 .padding(horizontal = 16.dp, vertical = 6.dp)
         ) {
             Text(
                 text = "${FormatUtils.formatSpeedBytesPerSec(stats.downloadSpeedBytesPerSec)}  ·  ${stats.activePeers}/${stats.totalPeers} пиров",
-                color = Color(0xD9FFFFFF),
+                color = VibesColors.TextBody,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,
                 softWrap = false,
@@ -1253,12 +1382,12 @@ private fun PlayerCornerPill(
         Icon(
             imageVector = Icons.Rounded.SkipNext,
             contentDescription = null,
-            tint = Color(0x8CFFFFFF),
+            tint = VibesColors.TextTertiary,
             modifier = Modifier.size(15.dp)
         )
         Text(
             text = text,
-            color = Color(0x99FFFFFF),
+            color = VibesColors.TextSecondary,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
@@ -1269,12 +1398,12 @@ private fun PlayerCornerPill(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0x17FFFFFF))
+                    .background(VibesColors.BadgeSurfaceSubtle)
                     .padding(horizontal = 5.dp, vertical = 1.5.dp)
             ) {
                 Text(
                     text = "OK",
-                    color = Color(0x8CFFFFFF),
+                    color = VibesColors.TextTertiary,
                     fontSize = 9.5.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -1329,7 +1458,7 @@ private fun PlayerOsdLayer(
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .background(
-                    Brush.verticalGradient(listOf(Color(0xD9000000), Color.Transparent))
+                    Brush.verticalGradient(listOf(VibesColors.PlayerOverlayScrim, Color.Transparent))
                 )
                 .padding(horizontal = 48.dp, vertical = 26.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1347,7 +1476,7 @@ private fun PlayerOsdLayer(
                 val epCode = FormatUtils.episodeCode(activeSession.season, activeSession.episode)
                 val sub = listOf(epCode, activeSession.episodeTitle).filter { it.isNotBlank() }.joinToString("  ·  ")
                 if (sub.isNotBlank()) {
-                    Text(text = sub, color = Color(0x99FFFFFF), fontSize = 12.sp)
+                    Text(text = sub, color = VibesColors.TextSecondary, fontSize = 12.sp)
                 }
             }
 
@@ -1357,7 +1486,7 @@ private fun PlayerOsdLayer(
             ) {
                 Text(
                     text = "${FormatUtils.formatSpeedBytesPerSec(stats.downloadSpeedBytesPerSec)}  ·  ${stats.activePeers}/${stats.totalPeers} пиров",
-                    color = Color(0x80FFFFFF),
+                    color = VibesColors.TextCaption,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Normal,
                     softWrap = false,
@@ -1365,7 +1494,7 @@ private fun PlayerOsdLayer(
                 )
                 Text(
                     text = clockText,
-                    color = Color(0xD9FFFFFF),
+                    color = VibesColors.TextBody,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -1378,7 +1507,7 @@ private fun PlayerOsdLayer(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(
-                    Brush.verticalGradient(listOf(Color.Transparent, Color(0xB8000000), Color(0xED000000)))
+                    Brush.verticalGradient(listOf(Color.Transparent, VibesColors.PlayerBottomGradMid, VibesColors.PlayerBottomGradEnd))
                 )
                 .padding(horizontal = 48.dp, vertical = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1404,14 +1533,14 @@ private fun PlayerOsdLayer(
             ) {
                 Text(
                     text = FormatUtils.formatDurationMs(prog.positionMs),
-                    color = Color(0xD9FFFFFF),
+                    color = VibesColors.TextBody,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium
                 )
                 val remaining = (prog.durationMs - prog.positionMs).coerceAtLeast(0L)
                 Text(
                     text = "−${FormatUtils.formatDurationMs(remaining)}  /  ${FormatUtils.formatDurationMs(prog.durationMs)}",
-                    color = Color(0x80FFFFFF),
+                    color = VibesColors.TextCaption,
                     fontSize = 11.5.sp
                 )
             }
@@ -1614,21 +1743,21 @@ private fun PlayerSeekBar(
                     .fillMaxWidth()
                     .height(trackHeight)
                     .clip(RoundedCornerShape(50))
-                    .background(Color(0x2EFFFFFF))
+                    .background(VibesColors.SeekTrackBackground)
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(buffered)
                         .height(trackHeight)
                         .clip(RoundedCornerShape(50))
-                        .background(Color(0x55FFFFFF))
+                        .background(VibesColors.TrackBuffer)
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(progress)
                         .height(trackHeight)
                         .clip(RoundedCornerShape(50))
-                        .background(Color(0xE6FFFFFF))
+                        .background(VibesColors.TextEmphasis)
                 )
             }
 
@@ -1664,12 +1793,12 @@ private fun OsdIconCircle(
     )
     val fg = when {
         focused -> VibesColors.Obsidian
-        else -> Color(0xE6FFFFFF)
+        else -> VibesColors.TextEmphasis
     }
     val bg = when {
         focused -> VibesColors.FocusBorder
-        primary -> Color(0x2EFFFFFF)
-        else -> Color(0x1CFFFFFF)
+        primary -> VibesColors.ControlHighlight
+        else -> VibesColors.ControlMedium
     }
 
     Box(
@@ -1726,13 +1855,13 @@ private fun OsdPill(
     )
     val fg = when {
         focused -> VibesColors.Obsidian
-        else -> Color(0xE6FFFFFF)
+        else -> VibesColors.TextEmphasis
     }
     val pillShape = RoundedCornerShape(50)
     val bg = when {
         focused -> VibesColors.FocusBorder
-        primary -> Color(0x2EFFFFFF)
-        else -> Color(0x1CFFFFFF)
+        primary -> VibesColors.ControlHighlight
+        else -> VibesColors.ControlMedium
     }
 
     Row(
@@ -1844,8 +1973,8 @@ private fun DrawerRow(
             .background(
                 when {
                     focused -> VibesColors.FocusBorder
-                    selected -> Color(0x24FFFFFF)
-                    else -> Color(0x0FFFFFFF)
+                    selected -> VibesColors.ControlSelected
+                    else -> VibesColors.ControlRowDim
                 },
                 RoundedCornerShape(10.dp)
             )
@@ -1881,7 +2010,7 @@ private fun DrawerRow(
             if (subtitle.isNotBlank()) {
                 Text(
                     text = subtitle,
-                    color = if (focused) Color(0xFF555555) else VibesColors.TextMuted,
+                    color = if (focused) VibesColors.TextOnFocusSecondary else VibesColors.TextMuted,
                     fontSize = 10.5.sp
                 )
             }
@@ -1890,7 +2019,7 @@ private fun DrawerRow(
             Icon(
                 imageVector = Icons.Rounded.Check,
                 contentDescription = null,
-                tint = if (focused) VibesColors.Obsidian else Color(0xD9FFFFFF),
+                tint = if (focused) VibesColors.Obsidian else VibesColors.TextBody,
                 modifier = Modifier.size(16.dp)
             )
         }
@@ -1910,8 +2039,8 @@ private fun MiniChip(
             .background(
                 when {
                     focused -> VibesColors.FocusBorder
-                    selected -> Color(0x28FFFFFF)
-                    else -> Color(0x12FFFFFF)
+                    selected -> VibesColors.ControlSelected
+                    else -> VibesColors.InputSurface
                 },
                 RoundedCornerShape(50)
             )
@@ -1938,7 +2067,7 @@ private fun MiniChip(
             color = when {
                 focused -> VibesColors.Obsidian
                 selected -> VibesColors.TextPrimary
-                else -> Color(0x99FFFFFF)
+                else -> VibesColors.TextSecondary
             },
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,

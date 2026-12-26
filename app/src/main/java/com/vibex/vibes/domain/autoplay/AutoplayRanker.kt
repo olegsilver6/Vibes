@@ -31,6 +31,7 @@ data class AnalyzedRelease(
     val isHdr: Boolean,
     val isDvOnly: Boolean,
     val isBadCam: Boolean,
+    val isLegacyRip: Boolean = false,
     val isDub: Boolean,
     val rusAudioCount: Int,
     val audio: List<TrackInfo>,
@@ -44,6 +45,19 @@ data class AnalyzedRelease(
 data class RankedRelease(
     val release: AnalyzedRelease,
     val note: String
+)
+
+data class ReleasePreference(
+    val title: String,
+    val resolution: Int = 0,
+    val isHdr: Boolean = false,
+    val isDvOnly: Boolean = false,
+    val isDub: Boolean = false,
+    val hasRussian: Boolean = false,
+    val hasOriginal: Boolean = false,
+    val size: Long = 0L,
+    val detailsUrl: String? = null,
+    val avoidDecodeFormat: Boolean = false
 )
 
 data class RankContext(
@@ -137,6 +151,10 @@ object AutoplayRanker {
     private val RE_DV_P5 = Regex("""Profile\s*5\b|\bP5\b|Dolby\s*Vision\s*TV""", RegexOption.IGNORE_CASE)
     private val RE_DV_ONLY = Regex("""Dolby\s*Vision|\bDV\b""", RegexOption.IGNORE_CASE)
     private val RE_BAD_CAM = Regex("""\b(CAMRip|CAM|TS|TC|HDTS|HDTC|TeleSync|Telecine|TS-?AVC|TS-?Rip)\b|Звук с TS""", RegexOption.IGNORE_CASE)
+    private val RE_LEGACY_SD_RIP = Regex("""\b(WEB-?DLRip|DVDRip|TVRip|SATRip|IPTVRip|HDTVRip|VHSRip)\b""", RegexOption.IGNORE_CASE)
+    private val RE_LEGACY_CODEC = Regex("""\b(XviD|DivX|MPEG-?4|MP4V)\b|\.(avi)\b|\bAVI\b""", RegexOption.IGNORE_CASE)
+    private val LEGACY_VIDEO_CODECS = setOf("mpeg4", "msmpeg4v3", "msmpeg4v2", "xvid", "divx", "wmv3", "flv1")
+    private val RE_BTIH = Regex("""(?:btih:|^)([0-9a-fA-F]{40}|[A-Z2-7]{32})(?:&|$)""", RegexOption.IGNORE_CASE)
     private val RE_DUB_TITLE = Regex("""(^|[^А-Яа-яЁё])(ДБ|[Дд]убляж)([^А-Яа-яЁё]|$)|\bDub\b|\|\s*D\s*(,|\||$)|(^|\s)D,\s*[A-Z]""")
     private val RE_DUB_AUDIO = Regex("""дубл|dub""", RegexOption.IGNORE_CASE)
     private val RE_RUS_TITLE = Regex(
@@ -148,6 +166,19 @@ object AutoplayRanker {
     private val RE_HDR_OR_SDR = Regex("""HDR|SDR""", RegexOption.IGNORE_CASE)
     private val RE_PREFIX_OT = Regex("""^\s*от\s+""", RegexOption.IGNORE_CASE)
     private val RE_REMUX = Regex("""\bRemux\b""", RegexOption.IGNORE_CASE)
+
+    fun extractInfoHash(value: String?): String? {
+        if (value.isNullOrBlank()) return null
+        val match = RE_BTIH.find(value.trim()) ?: return null
+        return match.groupValues[1].lowercase()
+    }
+
+    internal fun isSkipped(key: String, skipKeys: Set<String>, skipHashes: Set<String>): Boolean {
+        if (key in skipKeys) return true
+        if (skipHashes.isEmpty()) return false
+        val hash = extractInfoHash(key) ?: return false
+        return hash in skipHashes
+    }
 
     fun lang3(code: String?): String {
         val c = (code ?: "").trim().lowercase()
@@ -325,6 +356,9 @@ object AutoplayRanker {
         val isDvOnly = RE_DV_P5.containsMatchIn(title) ||
             (RE_DV_ONLY.containsMatchIn(title) && !RE_HDR_OR_SDR.containsMatchIn(title))
         val isBadCam = RE_BAD_CAM.containsMatchIn(title)
+        val isLegacyRip = RE_LEGACY_CODEC.containsMatchIn(title) ||
+            codec in LEGACY_VIDEO_CODECS ||
+            (RE_LEGACY_SD_RIP.containsMatchIn(title) && resolution < 720)
 
         val isDub = RE_DUB_TITLE.containsMatchIn(title) ||
             audio.any { it.lang == "rus" && RE_DUB_AUDIO.containsMatchIn(it.title) }
@@ -346,6 +380,7 @@ object AutoplayRanker {
             isHdr = isHdr,
             isDvOnly = isDvOnly,
             isBadCam = isBadCam,
+            isLegacyRip = isLegacyRip,
             isDub = isDub,
             rusAudioCount = rusAudioCount,
             audio = audio,
@@ -453,9 +488,9 @@ object AutoplayRanker {
         }
     }
 
-    private fun passes(r: AnalyzedRelease, tier: Tier, ctx: RankContext): Boolean {
-        if (r.key in ctx.skipKeys) return false
-        // CAM/TS/TC releases are NEVER allowed; Dolby Vision IS allowed (TCL 65RM7L supports DV)
+    private fun passes(r: AnalyzedRelease, tier: Tier, ctx: RankContext, skipHashes: Set<String>): Boolean {
+        if (isSkipped(r.key, ctx.skipKeys, skipHashes)) return false
+        // CAM/TS/TC releases are NEVER allowed; Dolby Vision IS allowed
         if (r.isBadCam) return false
         if (r.resolution !in tier.qualities) return false
         if (r.codec.isNotEmpty()) {
@@ -528,6 +563,7 @@ object AutoplayRanker {
         }
         if (anyTextSubs(r)) value += 3.0
         if (!r.hasFfprobe) value -= 2.0
+        if (r.isLegacyRip) value -= 22.0 else if (r.resolution == 480) value -= 12.0
         if (r.isHdr && !ctx.hdrAllowed) value -= HDR_PENALTY
         if (r.isHdr && ctx.hdrAllowed) value += 3.0
 
@@ -557,19 +593,127 @@ object AutoplayRanker {
     fun rank(results: List<JacRedResult>, ctx: RankContext, limit: Int = MAX_ATTEMPTS): List<RankedRelease> =
         rankAnalyzed(results.map(::analyze), ctx, limit)
 
+    fun preferenceFrom(item: JacRedResult, originalLanguage: String? = null): ReleasePreference {
+        val a = analyze(item)
+        val probeCtx = RankContext(
+            isSerial = false,
+            originalLanguage = originalLanguage,
+            runtimeMinutes = 0
+        )
+        return ReleasePreference(
+            title = a.title,
+            resolution = a.resolution,
+            isHdr = a.isHdr,
+            isDvOnly = a.isDvOnly,
+            isDub = a.isDub,
+            hasRussian = a.rusAudioCount > 0,
+            hasOriginal = hasOriginal(a, probeCtx),
+            size = a.size,
+            detailsUrl = item.details
+        )
+    }
+
+    fun preferenceFromTitle(
+        title: String,
+        detailsUrl: String? = null,
+        size: Long = 0L,
+        originalLanguage: String? = null,
+        avoidDecodeFormat: Boolean = false
+    ): ReleasePreference = preferenceFrom(
+        JacRedResult(
+            title = title,
+            details = detailsUrl.orEmpty(),
+            sizeRaw = size.toDouble()
+        ),
+        originalLanguage = originalLanguage
+    ).copy(avoidDecodeFormat = avoidDecodeFormat)
+
+    fun rankSimilar(
+        analyzedReleases: List<AnalyzedRelease>,
+        reference: ReleasePreference,
+        ctx: RankContext,
+        limit: Int = 4
+    ): List<RankedRelease> {
+        val skipHashes = ctx.skipKeys.mapNotNull(::extractInfoHash).toSet()
+        val eligible = analyzedReleases.filter { r ->
+            matchesSettings(r, ctx.maxQuality, ctx.hdrAllowed) &&
+                !isSkipped(r.key, ctx.skipKeys, skipHashes) &&
+                (!ctx.isSerial || covers(r.coverage, ctx.targetSeason, ctx.targetEpisode) != CoverageResult.NO)
+        }
+
+        val scored = eligible.map { r ->
+            var s = 0.0
+            if (sameStudio(r.title, reference.title)) s += 35.0
+            if (!reference.detailsUrl.isNullOrBlank() && r.item.details == reference.detailsUrl) s += 20.0
+
+            if (reference.resolution > 0 && r.resolution > 0) {
+                val diff = kotlin.math.abs(r.resolution - reference.resolution)
+                if (diff == 0) s += 25.0
+                else if (diff <= 1080) s += 10.0
+            }
+
+            if (reference.isDub && r.isDub) s += 15.0
+            if (reference.hasRussian && r.rusAudioCount > 0) s += 12.0
+            if (reference.hasOriginal && hasOriginal(r, ctx)) {
+                s += if (!reference.hasRussian) 15.0 else 12.0
+            }
+
+            if (reference.avoidDecodeFormat && reference.isDvOnly && r.isDvOnly) {
+                s -= 20.0
+            } else if (r.isHdr == reference.isHdr) {
+                s += 12.0
+            }
+
+            if (reference.size > 0L && r.size > 0L) {
+                val ratio = r.size.toDouble() / reference.size.toDouble()
+                if (ratio in 0.5..2.0) s += 8.0
+                else if (ratio in 0.25..4.0) s += 3.0
+            }
+
+            if (ctx.isSerial && covers(r.coverage, ctx.targetSeason, ctx.targetEpisode) == CoverageResult.YES) {
+                s += 14.0
+            }
+
+            s += ln((r.seeds + 1).toDouble()) / ln(10.0) * 10.0
+            if (r.seeds == 0) s -= 30.0
+            if (r.isLegacyRip) s -= if (reference.avoidDecodeFormat) 40.0 else 25.0
+            if (r.hasFfprobe) s += 3.0
+
+            r.score = s
+            r
+        }
+
+        return scored
+            .sortedWith(
+                compareByDescending<AnalyzedRelease> { it.seeds > 0 }
+                    .thenByDescending {
+                        if (!ctx.isSerial) 2 else when (covers(it.coverage, ctx.targetSeason, ctx.targetEpisode)) {
+                            CoverageResult.YES -> 2
+                            CoverageResult.MAYBE -> 1
+                            CoverageResult.NO -> 0
+                        }
+                    }
+                    .thenByDescending { it.score }
+                    .thenByDescending { it.seeds }
+            )
+            .take(limit)
+            .map { RankedRelease(release = it, note = "Запущена похожая раздача") }
+    }
+
     fun rankAnalyzed(
         analyzedReleases: List<AnalyzedRelease>,
         ctx: RankContext,
         limit: Int = MAX_ATTEMPTS
     ): List<RankedRelease> {
         val releases = analyzedReleases.filter { matchesSettings(it, ctx.maxQuality, ctx.hdrAllowed) }
+        val skipHashes = ctx.skipKeys.mapNotNull(::extractInfoHash).toSet()
         val picked = mutableListOf<RankedRelease>()
         val used = mutableSetOf<String>()
 
         for (tier in tiersFor(ctx)) {
             if (picked.size >= limit) break
             val candidates = releases
-                .filter { it.key !in used && passes(it, tier, ctx) }
+                .filter { it.key !in used && passes(it, tier, ctx, skipHashes) }
                 .onEach { it.score = score(it, ctx) }
                 .sortedWith(compareByDescending<AnalyzedRelease> { it.score }.thenByDescending { it.size })
 
@@ -583,7 +727,7 @@ object AutoplayRanker {
         // Tier 4: Guaranteed best available non-CAM fallback (never returns empty if any non-CAM release exists)
         if (picked.size < limit) {
             val fallback = releases
-                .filter { it.key !in used && it.key !in ctx.skipKeys }
+                .filter { it.key !in used && !isSkipped(it.key, ctx.skipKeys, skipHashes) }
                 .onEach { it.score = score(it, ctx) }
                 .sortedWith(
                     compareByDescending<AnalyzedRelease> {
@@ -593,6 +737,7 @@ object AutoplayRanker {
                             CoverageResult.NO -> 0
                         }
                     }
+                        .thenByDescending { if (it.isLegacyRip) 0 else 1 }
                         .thenByDescending {
                             if (ctx.audioPreference == AudioPreference.ORIGINAL) {
                                 if (hasOriginal(it, ctx)) 1 else 0

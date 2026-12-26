@@ -1,12 +1,12 @@
 package com.vibex.vibes.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -17,7 +17,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,8 +29,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.vibex.vibes.domain.autoplay.LaunchState
 import com.vibex.vibes.ui.theme.VibesColors
 import com.vibex.vibes.ui.util.FormatUtils
@@ -45,28 +42,22 @@ fun LaunchOverlay(
 ) {
     if (state is LaunchState.Idle || state is LaunchState.Ready) return
 
-    RegisterModalBackdropBlur()
-
     val cancelFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        runCatching { cancelFocus.requestFocus() }
-    }
 
-    Dialog(
-        onDismissRequest = onCancel,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    FrostedModalOverlay(
+        onDismiss = onCancel,
+        initialFocusRequester = cancelFocus
     ) {
-        Box(
+        Column(
             modifier = modifier
-                .fillMaxSize()
-                .background(modalDialogScrimColor()),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                modifier = Modifier
-                    .width(460.dp)
-                    .background(GlassSurfaceTint, RoundedCornerShape(20.dp))
-                    .padding(horizontal = 32.dp, vertical = 28.dp),
+                .width(460.dp)
+                .frostedModalSurface(RoundedCornerShape(20.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(horizontal = 32.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -83,7 +74,7 @@ fun LaunchOverlay(
             when (state) {
                 is LaunchState.StartingServer -> {
                     CircularProgressIndicator(
-                        color = Color(0xCCFFFFFF),
+                        color = VibesColors.TextBodySoft,
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(30.dp)
                     )
@@ -95,7 +86,7 @@ fun LaunchOverlay(
                 }
                 is LaunchState.SearchingReleases -> {
                     CircularProgressIndicator(
-                        color = Color(0xCCFFFFFF),
+                        color = VibesColors.TextBodySoft,
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(30.dp)
                     )
@@ -107,15 +98,18 @@ fun LaunchOverlay(
                 }
                 is LaunchState.ConnectingTorrent -> {
                     CircularProgressIndicator(
-                        color = Color(0xCCFFFFFF),
+                        color = VibesColors.TextBodySoft,
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(30.dp)
                     )
                     Text(
-                        text = "Подключаемся к раздаче…",
+                        text = state.statusMessage ?: "Подключаемся к раздаче…",
                         color = VibesColors.TextPrimary,
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = state.title,
@@ -130,7 +124,7 @@ fun LaunchOverlay(
                     LinearProgressIndicator(
                         progress = { state.progress.coerceIn(0f, 1f) },
                         color = VibesColors.TextPrimary,
-                        trackColor = Color(0x26FFFFFF),
+                        trackColor = VibesColors.TrackBackground,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(3.dp)
@@ -177,7 +171,6 @@ fun LaunchOverlay(
                 onClick = onCancel,
                 modifier = Modifier.focusRequester(cancelFocus)
             )
-        }
         }
     }
 }

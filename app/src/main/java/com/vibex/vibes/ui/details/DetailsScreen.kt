@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -118,13 +119,17 @@ import com.vibex.vibes.domain.autoplay.PlaybackSession
 import com.vibex.vibes.ui.components.CardScaleSpec
 import com.vibex.vibes.ui.components.CardShape
 import com.vibex.vibes.ui.components.FaceCenterCropTransformation
+import com.vibex.vibes.ui.components.FrostedGlassBlurRadius
+import com.vibex.vibes.ui.components.FrostedGlassCardTint
+import com.vibex.vibes.ui.components.FrostedModalOverlay
 import com.vibex.vibes.ui.components.GlassActionButton
 import com.vibex.vibes.ui.components.GlassSurfaceTint
 import com.vibex.vibes.ui.components.LocalBackdropBlurSource
-import com.vibex.vibes.ui.components.RegisterModalBackdropBlur
+import com.vibex.vibes.ui.components.VerticalScrollIndicator
 import com.vibex.vibes.ui.components.backdropBlurSource
 import com.vibex.vibes.ui.components.flatBlurGlass
-import com.vibex.vibes.ui.components.modalDialogScrimColor
+import com.vibex.vibes.ui.components.frostedModalSurface
+import com.vibex.vibes.ui.components.isScrollableNow
 import com.vibex.vibes.ui.components.rememberBackdropBlurSource
 import com.vibex.vibes.ui.components.ImdbRatingBadge
 import com.vibex.vibes.ui.components.LaunchOverlay
@@ -163,6 +168,10 @@ fun DetailsScreen(
     initialSeason: Int,
     initialEpisode: Int,
     initialOpenPicker: Boolean = false,
+    openPickerAfterError: Boolean = false,
+    openPickerSeason: Int = 0,
+    openPickerEpisode: Int = 0,
+    onConsumeOpenPickerAfterError: () -> Unit = {},
     navFocusRequester: FocusRequester,
     onRegisterMoveDown: ((() -> Boolean)?) -> Unit = {},
     onBack: () -> Unit,
@@ -208,6 +217,13 @@ fun DetailsScreen(
 
     LaunchedEffect(mediaType, tmdbId) {
         vm.load(mediaType, tmdbId, autoLaunch, initialSeason, initialEpisode, initialOpenPicker)
+    }
+
+    LaunchedEffect(openPickerAfterError, state.details?.id) {
+        if (openPickerAfterError && state.details != null) {
+            onConsumeOpenPickerAfterError()
+            vm.openPicker(openPickerSeason, openPickerEpisode)
+        }
     }
 
     LaunchedEffect(state.details?.id) {
@@ -279,7 +295,7 @@ fun DetailsScreen(
                         GlassActionButton(text = "Назад", onClick = onBack)
                     }
                 } else {
-                    CircularProgressIndicator(color = Color(0x99FFFFFF), strokeWidth = 1.75.dp, modifier = Modifier.size(26.dp))
+                    CircularProgressIndicator(color = VibesColors.TextSecondary, strokeWidth = 1.75.dp, modifier = Modifier.size(26.dp))
                 }
             }
             return@Box
@@ -528,7 +544,7 @@ fun DetailsScreen(
                                                 Modifier.flatBlurGlass(
                                                     shape = PillShape,
                                                     tint = GlassSurfaceTint,
-                                                    fallbackTint = Color(0x2EFFFFFF),
+                                                    fallbackTint = VibesColors.ControlHighlight,
                                                     blurRadius = 14.dp
                                                 )
                                             }
@@ -540,7 +556,7 @@ fun DetailsScreen(
                                             ) {
                                                 Text(
                                                     text = "Ещё",
-                                                    color = if (overviewFocused) VibesColors.Obsidian else Color(0xE6FFFFFF),
+                                                    color = if (overviewFocused) VibesColors.Obsidian else VibesColors.TextEmphasis,
                                                     fontSize = 10.5.sp,
                                                     fontWeight = FontWeight.Medium,
                                                     softWrap = false,
@@ -559,9 +575,9 @@ fun DetailsScreen(
                                             if (hasOverflow && overviewFocused) {
                                                 Modifier.flatBlurGlass(
                                                     shape = RoundedCornerShape(14.dp),
-                                                    tint = Color(0x552E3444),
-                                                    fallbackTint = Color(0x552E3444),
-                                                    blurRadius = 22.dp,
+                                                    tint = FrostedGlassCardTint,
+                                                    fallbackTint = FrostedGlassCardTint,
+                                                    blurRadius = FrostedGlassBlurRadius,
                                                     outsetX = 12.dp,
                                                     outsetY = 8.dp
                                                 )
@@ -614,7 +630,7 @@ fun DetailsScreen(
                                     Text(
                                         text = annotatedOverview,
                                         inlineContent = if (hasOverflow) inlineContent else emptyMap(),
-                                        color = if (hasOverflow && overviewFocused) VibesColors.TextPrimary else Color(0xCCFFFFFF),
+                                        color = if (hasOverflow && overviewFocused) VibesColors.TextPrimary else VibesColors.TextBodySoft,
                                         style = overviewStyle,
                                         maxLines = 4
                                     )
@@ -735,7 +751,7 @@ fun DetailsScreen(
                                     .height(140.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                CircularProgressIndicator(color = Color(0x99FFFFFF), strokeWidth = 1.75.dp, modifier = Modifier.size(24.dp))
+                                CircularProgressIndicator(color = VibesColors.TextSecondary, strokeWidth = 1.75.dp, modifier = Modifier.size(24.dp))
                             }
                         } else {
                             CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalSpec) {
@@ -797,7 +813,7 @@ fun DetailsScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
                             text = "В ролях",
-                            color = Color(0xCCFFFFFF),
+                            color = VibesColors.TextBodySoft,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.padding(horizontal = 48.dp)
@@ -857,7 +873,7 @@ fun DetailsScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = "Похожее",
-                            color = Color(0xCCFFFFFF),
+                            color = VibesColors.TextBodySoft,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.padding(horizontal = 48.dp)
@@ -916,13 +932,9 @@ fun DetailsScreen(
                 title = d.displayTitle,
                 isLoading = state.isSearchingTorrents,
                 results = state.torrents,
-                selectedTorrent = state.selectedTorrent,
-                files = state.torrentFiles,
-                isLoadingFiles = state.isLoadingFiles,
                 errorMessage = state.pickerError,
+                targetEpisodeLabel = state.pickerEpisodeLabel,
                 onSelectTorrent = { vm.selectTorrent(it) },
-                onSelectFile = { vm.selectFile(it) },
-                onBackToList = { vm.backToTorrentList() },
                 onDismiss = { vm.closePicker() }
             )
         }
@@ -960,103 +972,115 @@ private fun OverviewDialog(
     val closeFocus = remember { FocusRequester() }
     val textScroll = rememberScrollState()
     val scope = rememberCoroutineScope()
+    val scrollStepPx = with(LocalDensity.current) { 96.dp.toPx() }
 
-    RegisterModalBackdropBlur()
-
-    LaunchedEffect(Unit) {
-        runCatching { closeFocus.requestFocus() }
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    FrostedModalOverlay(
+        onDismiss = onDismiss,
+        initialFocusRequester = closeFocus
     ) {
-        Box(
+        Column(
             modifier = Modifier
-                .fillMaxSize()
-                .background(modalDialogScrimColor())
+                .widthIn(max = 680.dp)
+                .heightIn(max = 520.dp)
+                .padding(horizontal = 32.dp)
+                .frostedModalSurface(RoundedCornerShape(20.dp))
+                .onPreviewKeyEvent { e ->
+                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val isRepeat = e.nativeKeyEvent.repeatCount > 0
+                    val pageStepPx = (textScroll.viewportSize * 0.8f).coerceAtLeast(scrollStepPx)
+                    when (e.key) {
+                        Key.DirectionDown -> {
+                            if (textScroll.canScrollForward) {
+                                scope.launch {
+                                    if (isRepeat) textScroll.scrollBy(scrollStepPx)
+                                    else textScroll.animateScrollBy(scrollStepPx)
+                                }
+                                true
+                            } else false
+                        }
+                        Key.DirectionUp -> {
+                            if (textScroll.canScrollBackward) {
+                                scope.launch {
+                                    if (isRepeat) textScroll.scrollBy(-scrollStepPx)
+                                    else textScroll.animateScrollBy(-scrollStepPx)
+                                }
+                                true
+                            } else false
+                        }
+                        Key.PageDown, Key.ChannelDown -> {
+                            if (textScroll.canScrollForward) {
+                                scope.launch { textScroll.animateScrollBy(pageStepPx) }
+                                true
+                            } else false
+                        }
+                        Key.PageUp, Key.ChannelUp -> {
+                            if (textScroll.canScrollBackward) {
+                                scope.launch { textScroll.animateScrollBy(-pageStepPx) }
+                                true
+                            } else false
+                        }
+                        else -> false
+                    }
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = onDismiss
+                    onClick = {}
                 )
-                .onPreviewKeyEvent { e ->
-                    if (e.type == KeyEventType.KeyDown) {
-                        when (e.key) {
-                            Key.Back, Key.Escape -> {
-                                onDismiss()
-                                true
-                            }
-                            Key.DirectionDown -> {
-                                if (textScroll.canScrollForward) {
-                                    scope.launch { textScroll.animateScrollBy(120f) }
-                                    true
-                                } else false
-                            }
-                            Key.DirectionUp -> {
-                                if (textScroll.canScrollBackward) {
-                                    scope.launch { textScroll.animateScrollBy(-120f) }
-                                    true
-                                } else false
-                            }
-                            else -> false
-                        }
-                    } else false
-                },
-            contentAlignment = Alignment.Center
+                .padding(28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 680.dp)
-                    .heightIn(max = 520.dp)
-                    .padding(horizontal = 32.dp)
-                    .background(GlassSurfaceTint, RoundedCornerShape(20.dp))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    )
-                    .padding(28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            Text(
+                text = title,
+                color = VibesColors.TextPrimary,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (metaLine.isNotBlank()) {
                 Text(
-                    text = title,
-                    color = VibesColors.TextPrimary,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 2,
+                    text = metaLine,
+                    color = VibesColors.TextSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (metaLine.isNotBlank()) {
-                    Text(
-                        text = metaLine,
-                        color = VibesColors.TextSecondary,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth()
+            ) {
                 Text(
                     text = overview,
-                    color = Color(0xE6FFFFFF),
+                    color = VibesColors.TextEmphasis,
                     fontSize = 14.5.sp,
                     lineHeight = 23.sp,
                     modifier = Modifier
-                        .weight(1f, fill = false)
+                        .fillMaxWidth()
                         .verticalScroll(textScroll)
+                        .padding(end = if (textScroll.isScrollableNow) 14.dp else 0.dp)
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    GlassActionButton(
-                        text = "Закрыть",
-                        primary = true,
-                        onClick = onDismiss,
-                        modifier = Modifier.focusRequester(closeFocus)
-                    )
-                }
+                VerticalScrollIndicator(scrollState = textScroll)
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (textScroll.isScrollableNow) "▲▼ Прокрутка" else "",
+                    color = VibesColors.TextMuted,
+                    fontSize = 11.5.sp
+                )
+                GlassActionButton(
+                    text = "Закрыть",
+                    primary = true,
+                    onClick = onDismiss,
+                    modifier = Modifier.focusRequester(closeFocus)
+                )
             }
         }
     }
@@ -1148,15 +1172,15 @@ private fun SeasonTab(
     val fg = when {
         focused -> VibesColors.Obsidian
         selected -> VibesColors.TextPrimary
-        else -> Color(0xA6FFFFFF)
+        else -> VibesColors.TextBodySoft
     }
     val surfaceModifier = if (focused) {
         Modifier.background(VibesColors.FocusBorder, PillShape)
     } else {
         Modifier.flatBlurGlass(
             shape = PillShape,
-            tint = if (selected) Color(0x38FFFFFF) else GlassSurfaceTint,
-            fallbackTint = if (selected) Color(0x28FFFFFF) else Color(0x14FFFFFF),
+            tint = if (selected) VibesColors.ControlSelected else GlassSurfaceTint,
+            fallbackTint = if (selected) VibesColors.ControlSelected else VibesColors.ControlIdleSubtle,
             blurRadius = 18.dp
         )
     }
@@ -1273,7 +1297,7 @@ private fun EpisodeCard(
                     else Modifier
                 )
                 .then(
-                    if (focused) Modifier.border(1.25.dp, Color(0xE6FFFFFF), CardShape) else Modifier
+                    if (focused) Modifier.border(1.25.dp, VibesColors.TextEmphasis, CardShape) else Modifier
                 )
         ) {
             if (imageRequest != null) {
@@ -1298,7 +1322,7 @@ private fun EpisodeCard(
                 Icon(
                     imageVector = Icons.Rounded.CheckCircle,
                     contentDescription = "Просмотрено",
-                    tint = Color(0xE6FFFFFF),
+                    tint = VibesColors.TextEmphasis,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(7.dp)
@@ -1311,20 +1335,20 @@ private fun EpisodeCard(
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .height(2.dp)
-                        .background(Color(0x4D000000))
+                        .background(VibesColors.BackdropTint)
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(progressPercent / 100f)
                             .height(2.dp)
-                            .background(Color(0xE6FFFFFF))
+                            .background(VibesColors.TextEmphasis)
                     )
                 }
             }
         }
         Text(
             text = "${episode.episodeNumber}. ${episode.name.ifBlank { "Серия ${episode.episodeNumber}" }}",
-            color = if (focused) VibesColors.TextPrimary else Color(0xB3FFFFFF),
+            color = if (focused) VibesColors.TextPrimary else VibesColors.TextChip,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
@@ -1398,7 +1422,7 @@ private fun CastMemberCard(
                     else Modifier
                 )
                 .then(
-                    if (focused) Modifier.border(1.5.dp, Color(0xE6FFFFFF), CircleShape) else Modifier
+                    if (focused) Modifier.border(1.5.dp, VibesColors.TextEmphasis, CircleShape) else Modifier
                 )
         ) {
             if (photoReq != null) {
@@ -1414,7 +1438,7 @@ private fun CastMemberCard(
         }
         Text(
             text = actor.name,
-            color = if (focused) VibesColors.TextPrimary else Color(0xB3FFFFFF),
+            color = if (focused) VibesColors.TextPrimary else VibesColors.TextChip,
             fontSize = 11.sp,
             lineHeight = 14.sp,
             fontWeight = FontWeight.Medium,
@@ -1425,7 +1449,7 @@ private fun CastMemberCard(
         if (!actor.character.isNullOrBlank()) {
             Text(
                 text = actor.character,
-                color = if (focused) Color(0x99FFFFFF) else VibesColors.TextMuted,
+                color = if (focused) VibesColors.TextSecondary else VibesColors.TextMuted,
                 fontSize = 9.5.sp,
                 textAlign = TextAlign.Center,
                 maxLines = 1,

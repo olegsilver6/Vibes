@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -11,21 +12,21 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -33,14 +34,13 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.vibex.vibes.VibesApp
-import com.vibex.vibes.ui.components.BackdropBlurController
-import com.vibex.vibes.ui.components.LocalBackdropBlurController
 import com.vibex.vibes.ui.components.LocalBackdropBlurSource
+import com.vibex.vibes.ui.components.LocalModalOverlayHost
+import com.vibex.vibes.ui.components.ModalOverlayHost
 import com.vibex.vibes.ui.components.TopNavBar
 import com.vibex.vibes.ui.components.TopTab
 import com.vibex.vibes.ui.components.backdropBlurSource
 import com.vibex.vibes.ui.components.rememberBackdropBlurSource
-import com.vibex.vibes.ui.components.supportsNativeBackdropBlur
 import com.vibex.vibes.ui.details.DetailsScreen
 import com.vibex.vibes.ui.home.HomeScreen
 import com.vibex.vibes.ui.library.LibraryMode
@@ -71,6 +71,7 @@ object Routes {
     ): String = "details/$mediaType/$id?autoplay=$autoplay&season=$season&episode=$episode&picker=$openPicker"
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun VibesNavHost() {
     val navController = rememberNavController()
@@ -139,22 +140,18 @@ fun VibesNavHost() {
         }
     }
 
-    val blurController = remember { BackdropBlurController() }
+    val modalOverlayHost = remember { ModalOverlayHost() }
+    val modalBlurSource = rememberBackdropBlurSource()
     val navBlurSource = rememberBackdropBlurSource()
-    val blurRootModifier = if (supportsNativeBackdropBlur() && blurController.activeCount > 0) {
-        Modifier.blur(radius = 18.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
-    } else {
-        Modifier
-    }
 
-    CompositionLocalProvider(LocalBackdropBlurController provides blurController) {
+    CompositionLocalProvider(LocalModalOverlayHost provides modalOverlayHost) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .then(blurRootModifier)
             .background(VibesColors.Obsidian)
             .onPreviewKeyEvent { event ->
-                if (selectedTab != null && selectedTab != TopTab.HOME &&
+                if (!modalOverlayHost.hasActiveModals &&
+                    selectedTab != null && selectedTab != TopTab.HOME &&
                     (event.key == Key.Back || event.key == Key.Escape)
                 ) {
                     if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
@@ -164,6 +161,18 @@ fun VibesNavHost() {
                 } else false
             }
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties {
+                    enter = {
+                        if (modalOverlayHost.hasActiveModals) FocusRequester.Cancel
+                        else FocusRequester.Default
+                    }
+                }
+                .focusGroup()
+                .backdropBlurSource(modalBlurSource, enabled = modalOverlayHost.hasActiveModals)
+        ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -274,6 +283,16 @@ fun VibesNavHost() {
                 val episode = entry.arguments?.getInt("episode") ?: 0
                 val openPicker = entry.arguments?.getBoolean("picker") ?: false
 
+                val openPickerAfterError by entry.savedStateHandle
+                    .getStateFlow("open_picker_after_error", false)
+                    .collectAsState()
+                val openPickerSeason by entry.savedStateHandle
+                    .getStateFlow("open_picker_season", 0)
+                    .collectAsState()
+                val openPickerEpisode by entry.savedStateHandle
+                    .getStateFlow("open_picker_episode", 0)
+                    .collectAsState()
+
                 DetailsScreen(
                     mediaType = mediaType,
                     tmdbId = id,
@@ -281,6 +300,14 @@ fun VibesNavHost() {
                     initialSeason = season,
                     initialEpisode = episode,
                     initialOpenPicker = openPicker,
+                    openPickerAfterError = openPickerAfterError,
+                    openPickerSeason = openPickerSeason,
+                    openPickerEpisode = openPickerEpisode,
+                    onConsumeOpenPickerAfterError = {
+                        entry.savedStateHandle["open_picker_after_error"] = false
+                        entry.savedStateHandle["open_picker_season"] = 0
+                        entry.savedStateHandle["open_picker_episode"] = 0
+                    },
                     navFocusRequester = navFocusRequester,
                     onRegisterMoveDown = { cb -> registerMoveDown(entry.id, cb) },
                     onBack = { navController.popBackStack() },
@@ -306,7 +333,15 @@ fun VibesNavHost() {
                 } else {
                     PlayerScreen(
                         initialSession = session,
-                        onExit = { navController.popBackStack() }
+                        onExit = { navController.popBackStack() },
+                        onOpenPicker = { pickerSeason, pickerEpisode ->
+                            navController.previousBackStackEntry?.savedStateHandle?.apply {
+                                set("open_picker_after_error", true)
+                                set("open_picker_season", pickerSeason)
+                                set("open_picker_episode", pickerEpisode)
+                            }
+                            navController.popBackStack()
+                        }
                     )
                 }
             }
@@ -331,11 +366,22 @@ fun VibesNavHost() {
                 )
             }
         }
+        }
+
+        if (modalOverlayHost.hasActiveModals) {
+            CompositionLocalProvider(LocalBackdropBlurSource provides modalBlurSource) {
+                modalOverlayHost.entries.forEach { entry ->
+                    key(entry.id) {
+                        entry.content()
+                    }
+                }
+            }
+        }
     }
     }
 
     // Placed after NavHost so secondary tabs always return cleanly to Home
-    BackHandler(enabled = selectedTab != null && selectedTab != TopTab.HOME) {
+    BackHandler(enabled = !modalOverlayHost.hasActiveModals && selectedTab != null && selectedTab != TopTab.HOME) {
         navigateToTab(TopTab.HOME)
     }
 }
