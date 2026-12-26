@@ -1,18 +1,40 @@
 package com.vibex.vibes.ui.components
 
 import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
@@ -25,50 +47,176 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.layer.setOutline
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.vibex.vibes.ui.theme.VibesColors
 import kotlin.math.roundToInt
 
-/**
- * Tracks how many modal dialogs are currently visible so the root content layer
- * applies a real Android 12+ RenderEffect backdrop blur ONLY while a dialog is open.
- */
-class BackdropBlurController {
-    var activeCount by mutableIntStateOf(0)
-        internal set
-}
+val GlassSurfaceTint = VibesColors.GlassSurface
+val GlassDrawerTint = VibesColors.GlassDrawer
 
-val LocalBackdropBlurController = staticCompositionLocalOf<BackdropBlurController?> { null }
-
-val GlassSurfaceTint = Color(0x4214171F)
-val GlassDrawerTint = Color(0xB814171F)
+// Shared frosted-glass card & modal tokens (matches hovered movie overview card)
+val FrostedGlassCardTint = VibesColors.FrostedCardTint
+val FrostedGlassModalTint = VibesColors.FrostedModalTint
+val FrostedGlassCardFallbackTint = VibesColors.FrostedModalFallback
+val FrostedGlassModalScrim = VibesColors.FrostedModalScrim
+val FrostedGlassBlurRadius = 22.dp
 
 fun supportsNativeBackdropBlur(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-fun modalDialogScrimColor(): Color =
-    if (supportsNativeBackdropBlur()) Color(0x3D000000) else Color(0xA6000000)
+class ModalOverlayEntry(
+    val id: Any,
+    val content: @Composable () -> Unit
+)
 
+/**
+ * In-window modal overlay host rendered as a sibling above the main content layer,
+ * allowing modals to apply real localized RenderEffect blur against the sharp,
+ * darkened screen underneath (Android Dialog windows cannot sample the Activity layer).
+ */
+class ModalOverlayHost {
+    val entries = mutableStateListOf<ModalOverlayEntry>()
+
+    val hasActiveModals: Boolean
+        get() = entries.isNotEmpty()
+
+    fun add(entry: ModalOverlayEntry) {
+        entries.removeAll { it.id === entry.id }
+        entries.add(entry)
+    }
+
+    fun remove(id: Any) {
+        entries.removeAll { it.id === id }
+    }
+}
+
+val LocalModalOverlayHost = staticCompositionLocalOf<ModalOverlayHost?> { null }
+
+/**
+ * Renders a modal dialog inside the same window over a sharp darkened scrim,
+ * with D-pad focus trapped inside and Back/Escape dismissing cleanly.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun RegisterModalBackdropBlur() {
-    val controller = LocalBackdropBlurController.current
-    DisposableEffect(controller) {
-        if (controller != null) {
-            controller.activeCount += 1
-        }
-        onDispose {
-            if (controller != null) {
-                controller.activeCount = (controller.activeCount - 1).coerceAtLeast(0)
+fun FrostedModalOverlay(
+    onDismiss: () -> Unit,
+    initialFocusRequester: FocusRequester? = null,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val host = LocalModalOverlayHost.current
+    val latestDismiss by rememberUpdatedState(onDismiss)
+    val latestContent by rememberUpdatedState(content)
+    val latestInitialFocus by rememberUpdatedState(initialFocusRequester)
+    val entryId = remember { Any() }
+
+    if (host == null) {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            val modalContainerFocus = remember { FocusRequester() }
+            LaunchedEffect(latestInitialFocus) {
+                repeat(6) {
+                    withFrameNanos { }
+                    val target = latestInitialFocus ?: modalContainerFocus
+                    if (runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
+                }
+                runCatching { modalContainerFocus.requestFocus() }
             }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(FrostedGlassModalScrim)
+                    .focusRequester(modalContainerFocus)
+                    .focusProperties { exit = { FocusRequester.Cancel } }
+                    .focusGroup()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { latestDismiss() },
+                contentAlignment = Alignment.Center,
+                content = latestContent
+            )
+        }
+        return
+    }
+
+    DisposableEffect(host, entryId) {
+        val entry = ModalOverlayEntry(id = entryId) {
+            val modalContainerFocus = remember { FocusRequester() }
+            LaunchedEffect(latestInitialFocus) {
+                repeat(6) {
+                    withFrameNanos { }
+                    val target = latestInitialFocus ?: modalContainerFocus
+                    if (runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
+                }
+                runCatching { modalContainerFocus.requestFocus() }
+            }
+            BackHandler(enabled = true) { latestDismiss() }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(FrostedGlassModalScrim)
+                    .focusRequester(modalContainerFocus)
+                    .focusProperties { exit = { FocusRequester.Cancel } }
+                    .focusGroup()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { latestDismiss() }
+                    .onPreviewKeyEvent { e ->
+                        if ((e.key == Key.Back || e.key == Key.Escape) &&
+                            e.type == KeyEventType.KeyDown &&
+                            e.nativeKeyEvent.repeatCount == 0
+                        ) {
+                            latestDismiss()
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+                content = latestContent
+            )
+        }
+        host.add(entry)
+        onDispose {
+            host.remove(entryId)
         }
     }
 }
 
 /**
+ * Applies the shared frosted-glass modal surface matching the hovered overview card.
+ */
+@Composable
+fun Modifier.frostedModalSurface(
+    shape: Shape = RoundedCornerShape(20.dp)
+): Modifier = this.flatBlurGlass(
+    shape = shape,
+    tint = FrostedGlassModalTint,
+    fallbackTint = FrostedGlassCardFallbackTint,
+    blurRadius = FrostedGlassBlurRadius,
+    backdropScrim = FrostedGlassModalScrim
+)
+
+/**
  * Captures a sibling background layer drawn BEFORE consumers so flat translucent
- * buttons/bars can diffuse real light from the artwork underneath them.
+ * buttons/bars/modals can diffuse real light from the content underneath them.
  */
 class BackdropBlurSource(val layer: GraphicsLayer) {
     var originInRoot by mutableStateOf(Offset.Zero)
@@ -83,12 +231,15 @@ fun rememberBackdropBlurSource(): BackdropBlurSource {
     return remember(layer) { BackdropBlurSource(layer) }
 }
 
-fun Modifier.backdropBlurSource(source: BackdropBlurSource): Modifier = this
+fun Modifier.backdropBlurSource(
+    source: BackdropBlurSource,
+    enabled: Boolean = true
+): Modifier = this
     .onGloballyPositioned { coords ->
         source.originInRoot = coords.positionInRoot()
     }
     .drawWithContent {
-        if (supportsNativeBackdropBlur() && size.width >= 1f && size.height >= 1f) {
+        if (enabled && supportsNativeBackdropBlur() && size.width >= 1f && size.height >= 1f) {
             source.layer.record {
                 this@drawWithContent.drawContent()
             }
@@ -109,7 +260,8 @@ fun Modifier.flatBlurGlass(
     blurRadius: Dp = 20.dp,
     fallbackTint: Color = tint,
     outsetX: Dp = 0.dp,
-    outsetY: Dp = 0.dp
+    outsetY: Dp = 0.dp,
+    backdropScrim: Color = Color.Transparent
 ): Modifier {
     val source = LocalBackdropBlurSource.current
     if (source == null || !supportsNativeBackdropBlur()) {
@@ -132,10 +284,12 @@ fun Modifier.flatBlurGlass(
 
     val pillLayer = rememberGraphicsLayer()
     var posInRoot by remember { mutableStateOf(Offset.Zero) }
+    var positioned by remember { mutableStateOf(false) }
 
     return this
         .onGloballyPositioned { coords ->
             posInRoot = coords.positionInRoot()
+            positioned = true
         }
         .drawWithCache {
             val outX = outsetX.toPx()
@@ -148,7 +302,7 @@ fun Modifier.flatBlurGlass(
             val intH = totalSize.height.roundToInt()
 
             onDrawBehind {
-                if (intW > 0 && intH > 0 && source.layer.size.width > 0 && source.layer.size.height > 0) {
+                if (positioned && intW > 0 && intH > 0 && source.layer.size.width > 0 && source.layer.size.height > 0) {
                     pillLayer.renderEffect = blurEffect
                     pillLayer.clip = true
                     pillLayer.setOutline(outline)
@@ -168,8 +322,65 @@ fun Modifier.flatBlurGlass(
                     }
                 }
                 translate(left = -outX, top = -outY) {
+                    if (backdropScrim.alpha > 0f) {
+                        drawOutline(outline = outline, color = backdropScrim)
+                    }
                     drawOutline(outline = outline, color = tint)
                 }
             }
         }
+}
+
+/**
+ * True only after initial layout completes and content actually overflows.
+ * Prevents Compose's initial `ScrollState.maxValue == Int.MAX_VALUE` sentinel
+ * from triggering Frame-1 scrollbar / padding / height jumps.
+ */
+val ScrollState.isScrollableNow: Boolean
+    get() = maxValue > 0 && maxValue != Int.MAX_VALUE
+
+/**
+ * Subtle vertical scroll indicator for scrollable TV modal dialogs.
+ * Uses [matchParentSize] so it never forces a wrap-content parent [Box] to expand.
+ */
+@Composable
+fun BoxScope.VerticalScrollIndicator(
+    scrollState: ScrollState,
+    modifier: Modifier = Modifier
+) {
+    if (!scrollState.isScrollableNow) return
+    val density = LocalDensity.current
+    var trackHeightPx by remember { mutableStateOf(0) }
+    val minThumbPx = with(density) { 28.dp.toPx() }
+    val viewportPx = scrollState.viewportSize.toFloat().coerceAtLeast(1f)
+    val totalPx = (viewportPx + scrollState.maxValue.toFloat()).coerceAtLeast(1f)
+    val thumbHeightPx = if (trackHeightPx > 0) {
+        (trackHeightPx * (viewportPx / totalPx)).coerceIn(minThumbPx, trackHeightPx.toFloat())
+    } else {
+        minThumbPx
+    }
+    val progress = (scrollState.value.toFloat() / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
+    val thumbOffsetPx = ((trackHeightPx - thumbHeightPx) * progress).roundToInt().coerceAtLeast(0)
+    val thumbHeightDp = with(density) { thumbHeightPx.toDp() }
+
+    Box(modifier = Modifier.matchParentSize()) {
+        Box(
+            modifier = modifier
+                .align(Alignment.CenterEnd)
+                .width(3.dp)
+                .fillMaxHeight()
+                .onSizeChanged { trackHeightPx = it.height }
+                .background(VibesColors.ScrollTrack, RoundedCornerShape(50))
+        ) {
+            if (trackHeightPx > 0) {
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(0, thumbOffsetPx) }
+                        .fillMaxWidth()
+                        .height(thumbHeightDp)
+                        .background(VibesColors.ScrollThumb, RoundedCornerShape(50))
+                )
+            }
+        }
+    }
 }

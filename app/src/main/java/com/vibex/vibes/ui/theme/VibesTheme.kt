@@ -21,30 +21,6 @@ import androidx.tv.material3.Typography
 import androidx.tv.material3.darkColorScheme
 import com.vibex.vibes.R
 
-/**
- * Airy, geometric, Apple TV+ / Google-Sans–inspired monochrome cinema theme using Manrope.
- */
-object VibesColors {
-    val Obsidian = Color(0xFF000000)
-    val DeepSurface = Color(0xFF0A0A0A)
-    val ElevatedSurface = Color(0xFF141414)
-    val SelectedSurface = Color(0x28FFFFFF)   // Frosted white alpha
-    val SegmentedTrack = Color(0x0EFFFFFF)    // Whisper-light translucent track
-    val GlassOverlay = Color(0xCC060606)
-    val GlassLight = Color(0x1AFFFFFF)
-    val GlassBorder = Color(0x14FFFFFF)       // Hairline dividers ONLY, never on buttons
-    val SubtleRim = Color(0x10FFFFFF)
-    val FocusBorder = Color(0xFFF5F5F7)       // Pure Apple ivory white
-    val TextPrimary = Color(0xFFF5F5F7)
-    val TextSecondary = Color(0x99FFFFFF)     // 60% white
-    val TextMuted = Color(0x5CFFFFFF)         // 36% white
-    val Gold = Color(0xCCFFFFFF)              // Monochrome platinum (no yellow noise)
-    val Emerald = Color(0xFF86EFAC)           // Muted sage for tiny 5dp status dot only
-    val BlueAccent = Color(0xCCFFFFFF)        // Monochrome platinum
-    val Danger = Color(0xFFE57373)
-    val ScrimDark = Color(0xE6000000)
-}
-
 val VibesFontFamily = FontFamily(
     Font(R.font.manrope_light, FontWeight.Light),
     Font(R.font.manrope_regular, FontWeight.Normal),

@@ -307,7 +307,7 @@ fun SearchScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             CircularProgressIndicator(
-                                color = Color(0x99FFFFFF),
+                                color = VibesColors.TextSecondary,
                                 strokeWidth = 1.75.dp,
                                 modifier = Modifier.size(26.dp)
                             )
@@ -391,8 +391,8 @@ private fun VoiceCircleButton(
             activeScale.animateTo(if (focused) 1.06f else 1f, animationSpec = ChipScaleSpec)
         }
     }
-    val bgColor = if (focused) VibesColors.FocusBorder else Color(0x1CFFFFFF)
-    val tint = if (focused) VibesColors.Obsidian else Color(0xE6FFFFFF)
+    val bgColor = if (focused) VibesColors.FocusBorder else VibesColors.ControlMedium
+val tint = if (focused) VibesColors.Obsidian else VibesColors.TextEmphasis
 
     Box(
         modifier = modifier
@@ -476,9 +476,9 @@ private fun DelayedSearchInput(
     val highlighted = boxFocused || isEditing
     val baseModifier = modifier
         .height(42.dp)
-        .background(Color(0x12FFFFFF), PillShape)
+        .background(VibesColors.InputSurface, PillShape)
         .then(
-            if (highlighted) Modifier.border(1.dp, Color(0xCCFFFFFF), PillShape)
+            if (highlighted) Modifier.border(1.dp, VibesColors.InputFocusBorder, PillShape)
             else Modifier
         )
         .padding(horizontal = 18.dp)
@@ -616,7 +616,7 @@ private fun RecentChip(
                 scaleX = s
                 scaleY = s
             }
-            .background(if (focused) VibesColors.FocusBorder else Color(0x14FFFFFF), PillShape)
+            .background(if (focused) VibesColors.FocusBorder else VibesColors.ControlIdleSubtle, PillShape)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) {
@@ -640,7 +640,7 @@ private fun RecentChip(
     ) {
         Text(
             text = text,
-            color = if (focused) VibesColors.Obsidian else Color(0xB3FFFFFF),
+            color = if (focused) VibesColors.Obsidian else VibesColors.TextChip,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             softWrap = false,
@@ -664,7 +664,7 @@ private fun ClearHistoryChip(
             activeScale.animateTo(if (focused) 1.03f else 1f, animationSpec = ChipScaleSpec)
         }
     }
-    val fg = if (focused) VibesColors.Obsidian else Color(0x99FFFFFF)
+    val fg = if (focused) VibesColors.Obsidian else VibesColors.TextSecondary
     Row(
         modifier = Modifier
             .graphicsLayer {
@@ -672,7 +672,7 @@ private fun ClearHistoryChip(
                 scaleX = s
                 scaleY = s
             }
-            .background(if (focused) VibesColors.FocusBorder else Color(0x12FFFFFF), PillShape)
+            .background(if (focused) VibesColors.FocusBorder else VibesColors.InputSurface, PillShape)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) {

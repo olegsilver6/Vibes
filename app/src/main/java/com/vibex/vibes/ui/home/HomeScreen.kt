@@ -238,7 +238,7 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     CircularProgressIndicator(
-                        color = Color(0x99FFFFFF),
+                        color = VibesColors.TextSecondary,
                         strokeWidth = 1.75.dp,
                         modifier = Modifier.size(26.dp)
                     )
@@ -251,20 +251,20 @@ fun HomeScreen(
                         modifier = Modifier
                             .width(180.dp)
                             .height(2.5.dp)
-                            .background(Color(0x26FFFFFF), GenreChipShape)
+                            .background(VibesColors.TrackBackground, GenreChipShape)
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .fillMaxWidth(progressFraction)
-                                .background(Color(0xB3FFFFFF), GenreChipShape)
+                                .background(VibesColors.TextChip, GenreChipShape)
                         )
                     }
                     if (showSlowHint) {
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = "TMDB отвечает медленно — при необходимости можно указать прокси в Настройках → Каталог и сеть",
-                            color = Color(0x73FFFFFF),
+                            color = VibesColors.TextSubtle,
                             fontSize = 11.5.sp,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.widthIn(max = 420.dp)
@@ -420,7 +420,7 @@ fun HomeScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = "Продолжить просмотр",
-                            color = Color(0xCCFFFFFF),
+                            color = VibesColors.TextBodySoft,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                             letterSpacing = 0.2.sp,
@@ -501,7 +501,7 @@ fun HomeScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = row.title,
-                        color = Color(0xCCFFFFFF),
+                        color = VibesColors.TextBodySoft,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 0.2.sp,
@@ -745,7 +745,7 @@ private fun HeroInfoSection(
             if (!item.overview.isNullOrBlank()) {
                 Text(
                     text = item.overview,
-                    color = Color(0xADFFFFFF),
+                    color = VibesColors.TextChip,
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
                     fontWeight = FontWeight.Normal,
@@ -804,15 +804,15 @@ private fun GenreChip(
     val fg = when {
         focused -> VibesColors.Obsidian
         selected -> VibesColors.TextPrimary
-        else -> Color(0xADFFFFFF)
+        else -> VibesColors.TextChip
     }
     val surfaceModifier = if (focused) {
         Modifier.background(VibesColors.FocusBorder, GenreChipShape)
     } else {
         Modifier.flatBlurGlass(
             shape = GenreChipShape,
-            tint = if (selected) Color(0x38FFFFFF) else GlassSurfaceTint,
-            fallbackTint = if (selected) Color(0x28FFFFFF) else Color(0x14FFFFFF),
+            tint = if (selected) VibesColors.ControlSelected else GlassSurfaceTint,
+fallbackTint = if (selected) VibesColors.ControlSelected else VibesColors.ControlIdleSubtle,
             blurRadius = 18.dp
         )
     }

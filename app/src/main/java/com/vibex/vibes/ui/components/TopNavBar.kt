@@ -101,8 +101,8 @@ fun TopNavBar(
             .fillMaxWidth()
             .drawWithCache {
                 val brush = Brush.verticalGradient(
-                    0f to Color(0xFA000000),
-                    0.55f to Color(0xCC000000),
+                    0f to VibesColors.NavBarGradTop,
+                    0.55f to VibesColors.NavBarGradMid,
                     1f to Color.Transparent
                 )
                 onDrawBehind {
@@ -123,8 +123,8 @@ fun TopNavBar(
                         val glowRadius = size.width * 0.62f
                         val glowBrush = Brush.radialGradient(
                             colors = listOf(
-                                Color(0x30F5C563),
-                                Color(0x12B45309),
+                                VibesColors.BrandGlowInner,
+                                VibesColors.BrandGlowOuter,
                                 Color.Transparent
                             ),
                             center = glowCenter,
@@ -171,7 +171,7 @@ fun TopNavBar(
                         .flatBlurGlass(
                             shape = NavPillShape,
                             tint = GlassSurfaceTint,
-                            fallbackTint = Color(0x18FFFFFF),
+                            fallbackTint = VibesColors.ControlIdle,
                             blurRadius = 22.dp
                         )
                         .padding(horizontal = 4.dp, vertical = 3.dp),
@@ -245,7 +245,7 @@ private fun UpdateAvailablePill(
             Modifier.flatBlurGlass(
                 shape = NavPillShape,
                 tint = GlassSurfaceTint,
-                fallbackTint = Color(0x26141414),
+                fallbackTint = VibesColors.UpdatePillFallback,
                 blurRadius = 20.dp
             )
         }
@@ -323,15 +323,15 @@ private fun NavIconCircleItem(
     val tint = when {
         focused -> VibesColors.Obsidian
         selected -> VibesColors.TextPrimary
-        else -> Color(0x99FFFFFF)
+        else -> VibesColors.TextSecondary
     }
     val surfaceModifier = if (focused) {
         Modifier.background(VibesColors.FocusBorder, CircleShape)
     } else {
         Modifier.flatBlurGlass(
             shape = CircleShape,
-            tint = if (selected) Color(0x3DFFFFFF) else GlassSurfaceTint,
-            fallbackTint = if (selected) Color(0x28FFFFFF) else Color(0x16FFFFFF),
+            tint = if (selected) VibesColors.ControlSelected else GlassSurfaceTint,
+            fallbackTint = if (selected) VibesColors.ControlSelected else VibesColors.ControlIdle,
             blurRadius = 20.dp
         )
     }
@@ -395,11 +395,11 @@ private fun NavPillItem(
     val contentColor = when {
         focused -> VibesColors.Obsidian
         selected -> VibesColors.TextPrimary
-        else -> Color(0x99FFFFFF)
+        else -> VibesColors.TextSecondary
     }
     val surfaceModifier = when {
         focused -> Modifier.background(VibesColors.FocusBorder, NavPillShape)
-        selected -> Modifier.background(Color(0x2BFFFFFF), NavPillShape)
+        selected -> Modifier.background(VibesColors.ControlSelected, NavPillShape)
         else -> Modifier
     }
 

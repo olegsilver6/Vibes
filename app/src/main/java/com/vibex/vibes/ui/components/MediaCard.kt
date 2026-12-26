@@ -184,7 +184,7 @@ fun ImdbRatingBadge(
     if (!LocalShowRatings.current) return
     Row(
         modifier = modifier
-            .background(Color(0xC2000000), BadgeShape)
+            .background(VibesColors.CardBadgeScrim, BadgeShape)
             .padding(horizontal = 5.5.dp, vertical = 2.5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -192,12 +192,12 @@ fun ImdbRatingBadge(
         Icon(
             imageVector = Icons.Rounded.Star,
             contentDescription = "IMDb",
-            tint = Color(0xFFF5C518),
+            tint = VibesColors.ImdbYellow,
             modifier = Modifier.size(11.5.dp)
         )
         Text(
             text = FormatUtils.formatRating(rating),
-            color = Color(0xF5FFFFFF),
+            color = VibesColors.RatingText,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.SemiBold,
             softWrap = false,
@@ -368,7 +368,7 @@ fun PosterMediaCard(
                 .clip(CardShape)
                 .then(
                     if (focused) {
-                        Modifier.border(1.25.dp, Color(0xE6FFFFFF), CardShape)
+                        Modifier.border(1.25.dp, VibesColors.TextEmphasis, CardShape)
                     } else Modifier
                 )
         ) {
@@ -411,7 +411,7 @@ fun PosterMediaCard(
         Spacer(modifier = Modifier.height(7.dp))
         Text(
             text = title,
-            color = if (focused) Color(0xE6FFFFFF) else Color(0x8CFFFFFF),
+            color = if (focused) VibesColors.TextEmphasis else VibesColors.TextTertiary,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
@@ -419,7 +419,7 @@ fun PosterMediaCard(
         )
         Text(
             text = year.ifBlank { " " },
-            color = Color(0x4DFFFFFF),
+            color = VibesColors.QuoteBar,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.Normal,
             maxLines = 1
@@ -483,7 +483,7 @@ fun ContinueWatchingCard(
             )
             .then(
                 if (focused) {
-                    Modifier.border(1.25.dp, Color(0xE6FFFFFF), CardShape)
+                    Modifier.border(1.25.dp, VibesColors.TextEmphasis, CardShape)
                 } else Modifier
             )
             .onFocusChanged {
@@ -563,7 +563,7 @@ fun ContinueWatchingCard(
                 .fillMaxSize()
                 .drawWithCache {
                     val brush = Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, Color(0x40000000), Color(0xE0000000))
+                        colors = listOf(Color.Transparent, VibesColors.CardGradMid, VibesColors.CardGradBottom)
                     )
                     onDrawBehind {
                         drawRect(brush)
@@ -588,7 +588,7 @@ fun ContinueWatchingCard(
             if (subtitle.isNotBlank()) {
                 Text(
                     text = subtitle,
-                    color = Color(0xB3FFFFFF),
+                    color = VibesColors.TextChip,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Normal,
                     maxLines = 1,
@@ -609,13 +609,13 @@ fun ContinueWatchingCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(2.dp)
-                    .background(Color(0x33FFFFFF), PillShape)
+                    .background(VibesColors.TrackBackground, PillShape)
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(fraction = (progressPercent / 100f).coerceIn(0.03f, 1f))
                         .height(2.dp)
-                        .background(Color(0xE6FFFFFF), PillShape)
+                        .background(VibesColors.TextEmphasis, PillShape)
                 )
             }
         }
@@ -631,6 +631,7 @@ fun GlassActionButton(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    idleContainerColor: Color? = null,
     leadingContent: (@Composable (Color) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
@@ -644,18 +645,19 @@ fun GlassActionButton(
         label = "btnScale"
     )
     val surfaceModifier = when {
-        focused -> Modifier.background(Color(0xFFFFFFFF), PillShape)
-        primary -> Modifier.background(Color(0xA6E0E0E0), PillShape)
+        focused -> Modifier.background(VibesColors.FocusSurfacePure, PillShape)
+        primary -> Modifier.background(VibesColors.ButtonPrimaryIdle, PillShape)
+        idleContainerColor != null -> Modifier.background(idleContainerColor, PillShape)
         else -> Modifier.flatBlurGlass(
             shape = PillShape,
             tint = GlassSurfaceTint,
-            fallbackTint = Color(0x1CFFFFFF),
+            fallbackTint = VibesColors.ControlMedium,
             blurRadius = 20.dp
         )
     }
     val fgColor = when {
         focused || primary -> VibesColors.Obsidian
-        else -> Color(0xE6FFFFFF)
+        else -> VibesColors.TextEmphasis
     }
 
     Row(
