@@ -52,6 +52,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -140,7 +141,8 @@ fun TopNavBar(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                val logoBitmap = ImageBitmap.imageResource(id = R.drawable.brand_logo)
+                val res = LocalContext.current.resources
+                val logoBitmap = remember(res) { ImageBitmap.imageResource(res, R.drawable.brand_logo) }
                 Image(
                     bitmap = logoBitmap,
                     contentDescription = "Vibes",

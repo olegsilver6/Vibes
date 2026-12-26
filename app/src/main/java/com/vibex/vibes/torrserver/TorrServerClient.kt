@@ -23,7 +23,8 @@ class TorrServerClient(
     private val json: Json = Json {
         ignoreUnknownKeys = true
         coerceInputValues = true
-    }
+    },
+    baseHttpClient: OkHttpClient? = null
 ) {
     private data class EndpointConfig(
         val baseUrl: String,
@@ -34,7 +35,7 @@ class TorrServerClient(
     private var config = EndpointConfig("http://127.0.0.1:$port", null)
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    private val client = OkHttpClient.Builder()
+    private val client = (baseHttpClient?.newBuilder() ?: OkHttpClient.Builder())
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(10, TimeUnit.SECONDS)
@@ -47,6 +48,13 @@ class TorrServerClient(
                 chain.proceed(req)
             }
         }
+        .build()
+
+    val streamHttpClient: OkHttpClient = client.newBuilder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
         .build()
 
     private val fastClient = client.newBuilder()

@@ -135,11 +135,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 private enum class PlayerDrawer { NONE, AUDIO, SUBTITLES, EPISODES }
@@ -217,22 +215,7 @@ fun PlayerScreen(
 
     val exoPlayer = remember {
         val torrServerClient = (context.applicationContext as VibesApp).torrServerClient
-        val okHttp = OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .addInterceptor { chain ->
-                val req = chain.request()
-                val auth = torrServerClient.authHeaderForUrl(req.url.toString())
-                if (auth != null && req.header("Authorization") == null) {
-                    chain.proceed(req.newBuilder().header("Authorization", auth).build())
-                } else {
-                    chain.proceed(req)
-                }
-            }
-            .build()
-        val dsFactory = OkHttpDataSource.Factory(okHttp)
+        val dsFactory = OkHttpDataSource.Factory(torrServerClient.streamHttpClient)
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
         val memInfo = android.app.ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) }
         val targetBufferBytes = if (memInfo.totalMem in 1L..(2_600L * 1024L * 1024L)) {

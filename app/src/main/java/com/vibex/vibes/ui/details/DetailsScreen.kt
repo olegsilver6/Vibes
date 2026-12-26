@@ -1118,15 +1118,19 @@ private fun DetailsBackdropLayer(
         if (result is SuccessResult) {
             val srcBitmap = (result.drawable as? BitmapDrawable)?.bitmap ?: return@LaunchedEffect
             val baked = withContext(Dispatchers.Default) {
-                bakeVignettedBackdrop(
-                    src = srcBitmap,
-                    outW = SHARED_BACKDROP_WIDTH,
-                    outH = SHARED_BACKDROP_HEIGHT,
-                    hColors = SHARED_BACKDROP_H_COLORS,
-                    hStops = SHARED_BACKDROP_H_STOPS,
-                    vColors = SHARED_BACKDROP_V_COLORS,
-                    vStops = SHARED_BACKDROP_V_STOPS
-                )
+                try {
+                    bakeVignettedBackdrop(
+                        src = srcBitmap,
+                        outW = SHARED_BACKDROP_WIDTH,
+                        outH = SHARED_BACKDROP_HEIGHT,
+                        hColors = SHARED_BACKDROP_H_COLORS,
+                        hStops = SHARED_BACKDROP_H_STOPS,
+                        vColors = SHARED_BACKDROP_V_COLORS,
+                        vStops = SHARED_BACKDROP_V_STOPS
+                    )
+                } finally {
+                    if (!srcBitmap.isRecycled) srcBitmap.recycle()
+                }
             }
             SharedBackdropCache.put(mediaKey, backdropUrl, baked)
             bakedBitmap = baked

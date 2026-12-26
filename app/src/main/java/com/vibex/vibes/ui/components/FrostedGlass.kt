@@ -299,24 +299,51 @@ fun Modifier.flatBlurGlass(
 
     if (staticBackdrop && outsetX == 0.dp && outsetY == 0.dp) {
         var cachedBaked by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-        var cachedKey by remember { mutableStateOf<Any?>(null) }
-        var requestedKey by remember { mutableStateOf<Any?>(null) }
+        val keyState = remember {
+            object {
+                var bakedW = -1
+                var bakedH = -1
+                var bakedPosX = Float.NaN
+                var bakedPosY = Float.NaN
+                var reqW = -1
+                var reqH = -1
+                var reqPosX = Float.NaN
+                var reqPosY = Float.NaN
+            }
+        }
+        var bakeRequestVersion by remember { mutableStateOf(0) }
 
-        LaunchedEffect(requestedKey) {
-            val key = requestedKey
-            if (key != null && key != cachedKey) {
-                withFrameNanos { }
-                val baked = runCatching {
-                    bakeModalBackdrop(
-                        src = pillLayer.toImageBitmap(),
-                        scrim = backdropScrim,
-                        tint = tint
-                    )
-                }.getOrNull()
-                if (baked != null) {
-                    cachedBaked = baked
-                    cachedKey = key
-                }
+        DisposableEffect(Unit) {
+            onDispose {
+                cachedBaked = null
+            }
+        }
+
+        LaunchedEffect(bakeRequestVersion) {
+            if (bakeRequestVersion == 0) return@LaunchedEffect
+            val targetW = keyState.reqW
+            val targetH = keyState.reqH
+            val targetX = keyState.reqPosX
+            val targetY = keyState.reqPosY
+            if (targetW == keyState.bakedW &&
+                targetH == keyState.bakedH &&
+                targetX == keyState.bakedPosX &&
+                targetY == keyState.bakedPosY
+            ) return@LaunchedEffect
+            withFrameNanos { }
+            val baked = runCatching {
+                bakeModalBackdrop(
+                    src = pillLayer.toImageBitmap(),
+                    scrim = backdropScrim,
+                    tint = tint
+                )
+            }.getOrNull()
+            if (baked != null) {
+                keyState.bakedW = targetW
+                keyState.bakedH = targetH
+                keyState.bakedPosX = targetX
+                keyState.bakedPosY = targetY
+                cachedBaked = baked
             }
         }
 
@@ -343,7 +370,6 @@ fun Modifier.flatBlurGlass(
                 val scaledRadiusPx = (radiusPx * invScale).coerceAtLeast(1f)
                 val blurEffect = BlurEffect(scaledRadiusPx, scaledRadiusPx, TileMode.Clamp)
                 val baked = cachedBaked
-                val bakedKey = cachedKey
                 val cachedBrush = if (baked != null && totalSize.width >= 1f && totalSize.height >= 1f) {
                     val shader = android.graphics.BitmapShader(
                         baked,
@@ -363,8 +389,11 @@ fun Modifier.flatBlurGlass(
 
                 onDrawBehind {
                     val pos = posInRoot
-                    val key = Triple(smallW, smallH, pos)
-                    if (cachedBrush != null && bakedKey == key) {
+                    val matchesBaked = keyState.bakedW == smallW &&
+                        keyState.bakedH == smallH &&
+                        keyState.bakedPosX == pos.x &&
+                        keyState.bakedPosY == pos.y
+                    if (cachedBrush != null && matchesBaked) {
                         drawOutline(outline = outline, brush = cachedBrush)
                         return@onDrawBehind
                     }
@@ -388,8 +417,16 @@ fun Modifier.flatBlurGlass(
                                 drawLayer(pillLayer)
                             }
                         }
-                        if (requestedKey != key) {
-                            requestedKey = key
+                        if (keyState.reqW != smallW ||
+                            keyState.reqH != smallH ||
+                            keyState.reqPosX != pos.x ||
+                            keyState.reqPosY != pos.y
+                        ) {
+                            keyState.reqW = smallW
+                            keyState.reqH = smallH
+                            keyState.reqPosX = pos.x
+                            keyState.reqPosY = pos.y
+                            bakeRequestVersion++
                         }
                     }
                     if (backdropScrim.alpha > 0f) {

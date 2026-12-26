@@ -173,10 +173,11 @@ fun VibesNavHost() {
                 .focusGroup()
                 .backdropBlurSource(modalBlurSource, enabled = modalOverlayHost.hasActiveModals)
         ) {
+        val showTopNavBar = route != null && route != Routes.PLAYER
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .backdropBlurSource(navBlurSource, enabled = !modalOverlayHost.hasActiveModals)
+                .backdropBlurSource(navBlurSource, enabled = showTopNavBar && !modalOverlayHost.hasActiveModals)
         ) {
         NavHost(
             navController = navController,
@@ -348,7 +349,7 @@ fun VibesNavHost() {
         }
         }
 
-        if (route != null && route != Routes.PLAYER) {
+        if (showTopNavBar) {
             CompositionLocalProvider(LocalBackdropBlurSource provides navBlurSource) {
                 TopNavBar(
                     selectedTab = selectedTab,
