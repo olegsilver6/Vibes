@@ -875,6 +875,24 @@ fun PlayerScreen(
             }
     ) {
         // Video surface (never steals focus from Compose)
+        val subtitleFraction = settings.subtitleSize.fraction
+        val subtitleColor = settings.subtitleColor
+        val captionStyle = remember(subtitleColor) {
+            CaptionStyleCompat(
+                Color(subtitleColor.argb).toArgb(),
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+                CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                android.graphics.Color.BLACK,
+                Typeface.DEFAULT_BOLD
+            )
+        }
+        val appliedSubtitleState = remember {
+            object {
+                var fraction: Float = -1f
+                var color: SubtitleColor? = null
+            }
+        }
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -891,20 +909,17 @@ fun PlayerScreen(
                 }
             },
             update = { pv ->
-                pv.subtitleView?.apply {
-                    setApplyEmbeddedStyles(false)
-                    setApplyEmbeddedFontSizes(false)
-                    setFractionalTextSize(settings.subtitleSize.fraction)
-                    setStyle(
-                        CaptionStyleCompat(
-                            Color(settings.subtitleColor.argb).toArgb(),
-                            android.graphics.Color.TRANSPARENT,
-                            android.graphics.Color.TRANSPARENT,
-                            CaptionStyleCompat.EDGE_TYPE_OUTLINE,
-                            android.graphics.Color.BLACK,
-                            Typeface.DEFAULT_BOLD
-                        )
-                    )
+                if (appliedSubtitleState.fraction != subtitleFraction ||
+                    appliedSubtitleState.color != subtitleColor
+                ) {
+                    pv.subtitleView?.apply {
+                        setApplyEmbeddedStyles(false)
+                        setApplyEmbeddedFontSizes(false)
+                        setFractionalTextSize(subtitleFraction)
+                        setStyle(captionStyle)
+                    }
+                    appliedSubtitleState.fraction = subtitleFraction
+                    appliedSubtitleState.color = subtitleColor
                 }
             },
             modifier = Modifier.fillMaxSize()

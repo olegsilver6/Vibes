@@ -20,12 +20,18 @@ import com.vibex.vibes.domain.autoplay.PlaybackCompletion
 import com.vibex.vibes.domain.autoplay.PlaybackSession
 import com.vibex.vibes.domain.autoplay.TrackPreference
 import com.vibex.vibes.domain.autoplay.TrackSelector
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -57,8 +63,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _session = MutableStateFlow<PlaybackSession?>(null)
     val session: StateFlow<PlaybackSession?> = _session.asStateFlow()
 
-    private val _stats = MutableStateFlow(TorrentLiveStats())
-    val stats: StateFlow<TorrentLiveStats> = _stats.asStateFlow()
+    val stats: StateFlow<TorrentLiveStats> = statsPollingFlow(_session) { cur ->
+        val st = tsClient.fetchStat(cur.statUrl) ?: tsClient.getTorrent(cur.torrentHash)
+        st?.let {
+            TorrentLiveStats(
+                downloadSpeedBytesPerSec = it.downloadSpeed,
+                activePeers = it.activePeers,
+                totalPeers = it.totalPeers
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(1_000L), TorrentLiveStats())
 
     private val _progress = MutableStateFlow(PlaybackProgress())
     val progress: StateFlow<PlaybackProgress> = _progress.asStateFlow()
@@ -179,23 +193,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
             } finally {
                 _prefLoaded.value = true
-            }
-        }
-
-        viewModelScope.launch {
-            while (isActive) {
-                val cur = _session.value
-                if (cur != null) {
-                    val st = tsClient.fetchStat(cur.statUrl) ?: tsClient.getTorrent(cur.torrentHash)
-                    if (st != null) {
-                        _stats.value = TorrentLiveStats(
-                            downloadSpeedBytesPerSec = st.downloadSpeed,
-                            activePeers = st.activePeers,
-                            totalPeers = st.totalPeers
-                        )
-                    }
-                }
-                delay(2000)
             }
         }
     }
@@ -675,5 +672,25 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     companion object {
         private const val MAX_FALLBACK_ATTEMPTS = 3
+
+        @OptIn(ExperimentalCoroutinesApi::class)
+        internal fun statsPollingFlow(
+            sessionFlow: Flow<PlaybackSession?>,
+            intervalMs: Long = 2_000L,
+            fetcher: suspend (PlaybackSession) -> TorrentLiveStats?
+        ): Flow<TorrentLiveStats> = sessionFlow
+            .distinctUntilChangedBy { it?.let { s -> "${s.torrentHash}:${s.fileId}:${s.statUrl}" } }
+            .flatMapLatest { cur ->
+                flow {
+                    if (cur == null) {
+                        emit(TorrentLiveStats())
+                        return@flow
+                    }
+                    while (currentCoroutineContext().isActive) {
+                        fetcher(cur)?.let { emit(it) }
+                        delay(intervalMs)
+                    }
+                }
+            }
     }
 }
