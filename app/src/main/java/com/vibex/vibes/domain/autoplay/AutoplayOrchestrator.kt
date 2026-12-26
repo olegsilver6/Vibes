@@ -282,7 +282,7 @@ class AutoplayOrchestrator(
             }
 
             if (ranked.isEmpty()) {
-                emit(LaunchState.FallbackManual("Цифровые раздачи пока не найдены", emptyList()))
+                emit(LaunchState.FallbackManual("Цифровые раздачи пока не найдены", cachedResults))
                 return@flow
             }
 

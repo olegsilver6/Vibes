@@ -71,7 +71,6 @@ abstract class VibesDatabase : RoomDatabase() {
                     VibesDatabase::class.java,
                     "vibes.db"
                 ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
-                    .fallbackToDestructiveMigration()
                     .build()
                     .also { instance = it }
             }
