@@ -1,19 +1,26 @@
 package com.vibex.vibes.ui.library
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -21,8 +28,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,9 +50,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vibex.vibes.VibesApp
 import com.vibex.vibes.data.settings.AppSettings
+import com.vibex.vibes.ui.components.FrostedModalOverlay
 import com.vibex.vibes.ui.components.GlassActionButton
 import com.vibex.vibes.ui.components.LocalIsScrolling
 import com.vibex.vibes.ui.components.PosterMediaCard
+import com.vibex.vibes.ui.components.frostedModalSurface
 import com.vibex.vibes.ui.components.rememberImdbTitleRating
 import com.vibex.vibes.ui.components.rememberVerticalBringIntoViewSpec
 import com.vibex.vibes.ui.theme.VibesColors
@@ -78,6 +89,17 @@ fun LibraryScreen(
 
     val count = if (mode == LibraryMode.FAVORITES) favorites.size else history.size
     val hasItems = count > 0
+    var showClearConfirm by remember(mode) { mutableStateOf(false) }
+    var restoreClearFocus by remember(mode) { mutableStateOf(false) }
+    val clearButtonFocus = remember { FocusRequester() }
+
+    LaunchedEffect(restoreClearFocus) {
+        if (restoreClearFocus) {
+            restoreClearFocus = false
+            withFrameNanos { }
+            runCatching { clearButtonFocus.requestFocus() }
+        }
+    }
 
     LaunchedEffect(mode, hasItems) {
         delay(60)
@@ -183,8 +205,9 @@ fun LibraryScreen(
             if (mode == LibraryMode.HISTORY && history.isNotEmpty()) {
                 GlassActionButton(
                     text = "Очистить",
-                    onClick = { scope.launch { app.database.watchHistoryDao().clearAll() } },
+                    onClick = { showClearConfirm = true },
                     modifier = Modifier
+                        .focusRequester(clearButtonFocus)
                         .focusProperties { up = navFocusRequester }
                         .onFocusChanged {
                             if (it.isFocused) {
@@ -287,6 +310,84 @@ fun LibraryScreen(
                         }
                     }
                 }
+            }
+        }
+
+        if (showClearConfirm && mode == LibraryMode.HISTORY) {
+            ClearHistoryConfirmDialog(
+                onDismiss = {
+                    showClearConfirm = false
+                    restoreClearFocus = true
+                },
+                onConfirm = {
+                    showClearConfirm = false
+                    restoreClearFocus = false
+                    scope.launch { app.database.clearAllHistory() }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ClearHistoryConfirmDialog(
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val cancelFocus = remember { FocusRequester() }
+    val confirmFocus = remember { FocusRequester() }
+
+    FrostedModalOverlay(
+        onDismiss = onDismiss,
+        initialFocusRequester = cancelFocus
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 520.dp)
+                .padding(horizontal = 32.dp)
+                .frostedModalSurface(RoundedCornerShape(20.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Очистить историю?",
+                color = VibesColors.TextPrimary,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = "Будет удалена вся история просмотров, включая прогресс фильмов и серий, отметки просмотренных эпизодов, сохранённые раздачи и выбранные дорожки. Избранное останется нетронутым.",
+                color = VibesColors.TextBodySoft,
+                fontSize = 14.sp,
+                lineHeight = 21.sp
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GlassActionButton(
+                    text = "Отмена",
+                    idleContainerColor = VibesColors.ControlMedium,
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .focusRequester(cancelFocus)
+                        .focusProperties { right = confirmFocus }
+                )
+                GlassActionButton(
+                    text = "Удалить",
+                    destructive = true,
+                    onClick = onConfirm,
+                    modifier = Modifier
+                        .focusRequester(confirmFocus)
+                        .focusProperties { left = cancelFocus }
+                )
             }
         }
     }

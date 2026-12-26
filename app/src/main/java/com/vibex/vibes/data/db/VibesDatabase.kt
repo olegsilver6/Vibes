@@ -5,6 +5,7 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
+import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
@@ -22,6 +23,13 @@ abstract class VibesDatabase : RoomDatabase() {
     abstract fun episodeProgressDao(): EpisodeProgressDao
     abstract fun favoriteDao(): FavoriteDao
     abstract fun searchHistoryDao(): SearchHistoryDao
+
+    suspend fun clearAllHistory() {
+        withTransaction {
+            watchHistoryDao().clearAll()
+            episodeProgressDao().clearAll()
+        }
+    }
 
     companion object {
         @Volatile

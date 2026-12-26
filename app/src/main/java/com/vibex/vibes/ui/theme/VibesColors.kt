@@ -91,6 +91,12 @@ object VibesColors {
     // ── Semantic & Brand Accents ────────────────────────────────────────
     val Emerald = Color(0xFF86EFAC)
     val Danger = Color(0xFFE57373)
+    /** Translucent crimson fill for unfocused destructive action pills on dark / frosted surfaces. */
+    val ButtonDangerIdle = Color(0x38DC2626)
+    /** Soft light-red label/icon color for unfocused destructive action pills. */
+    val ButtonDangerTextIdle = Color(0xFFFCA5A5)
+    /** Solid crimson fill for focused destructive action pills (high contrast with pure white text). */
+    val ButtonDangerFocused = Color(0xFFDC2626)
     val ImdbYellow = Color(0xFFF5C518)
     val BrandGlowInner = Color(0x30F5C563)
     val BrandGlowOuter = Color(0x12B45309)

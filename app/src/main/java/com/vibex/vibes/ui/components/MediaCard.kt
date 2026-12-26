@@ -627,6 +627,7 @@ fun ContinueWatchingCard(
 fun GlassActionButton(
     text: String,
     primary: Boolean = false,
+    destructive: Boolean = false,
     focusedScale: Float = 1.03f,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
@@ -645,6 +646,8 @@ fun GlassActionButton(
         label = "btnScale"
     )
     val surfaceModifier = when {
+        destructive && focused -> Modifier.background(VibesColors.ButtonDangerFocused, PillShape)
+        destructive -> Modifier.background(VibesColors.ButtonDangerIdle, PillShape)
         focused -> Modifier.background(VibesColors.FocusSurfacePure, PillShape)
         primary -> Modifier.background(VibesColors.ButtonPrimaryIdle, PillShape)
         idleContainerColor != null -> Modifier.background(idleContainerColor, PillShape)
@@ -656,6 +659,8 @@ fun GlassActionButton(
         )
     }
     val fgColor = when {
+        destructive && focused -> VibesColors.FocusSurfacePure
+        destructive -> VibesColors.ButtonDangerTextIdle
         focused || primary -> VibesColors.Obsidian
         else -> VibesColors.TextEmphasis
     }

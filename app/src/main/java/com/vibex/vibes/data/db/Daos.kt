@@ -249,6 +249,9 @@ interface EpisodeProgressDao {
 
     @Query("DELETE FROM episode_progress WHERE mediaKey = :mediaKey")
     suspend fun deleteForShow(mediaKey: String)
+
+    @Query("DELETE FROM episode_progress")
+    suspend fun clearAll()
 }
 
 @Dao
