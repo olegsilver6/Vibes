@@ -495,4 +495,32 @@ class AutoplayRankerTest {
         )
         assertEquals(cleanWebDl.uniqueKey, ranked.first().release.key)
     }
+
+    @Test
+    fun rankSimilarAndRankAnalyzed_doNotMutateInputAnalyzedReleases() {
+        val gb = 1024.0 * 1024.0 * 1024.0
+        val r1 = JacRedResult(
+            title = "Movie 2024 2160p WEB-DL HDR10 | Dub",
+            magnetUri = "magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            seeders = 40,
+            sizeRaw = 20.0 * gb
+        )
+        val r2 = JacRedResult(
+            title = "Movie 2024 1080p WEB-DL | Dub",
+            magnetUri = "magnet:?xt=urn:btih:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            seeders = 25,
+            sizeRaw = 8.0 * gb
+        )
+        val analyzed = listOf(r1, r2).map(AutoplayRanker::analyze)
+        val initialScores = analyzed.map { it.score }
+        val ctx = RankContext(isSerial = false, originalLanguage = "en", runtimeMinutes = 120)
+        val ref = AutoplayRanker.preferenceFrom(r1, originalLanguage = "en")
+
+        val similar = AutoplayRanker.rankSimilar(analyzed, ref, ctx)
+        val ranked = AutoplayRanker.rankAnalyzed(analyzed, ctx)
+
+        assertTrue(similar.isNotEmpty())
+        assertTrue(ranked.isNotEmpty())
+        assertEquals(initialScores, analyzed.map { it.score })
+    }
 }

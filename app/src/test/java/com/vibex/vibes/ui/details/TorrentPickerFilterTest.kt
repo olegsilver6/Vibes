@@ -113,4 +113,17 @@ class TorrentPickerFilterTest {
             TorrentPickerFilter.apply(entries, audioFilter = TorrentAudioFilter.ORIGINAL).map { it.item.magnetUri }
         )
     }
+
+    @Test
+    fun computeFacetsAndPrepareAnalyzed_matchLegacyHelpers() {
+        val entries = sampleEntries()
+        val facets = TorrentPickerFilter.computeFacets(entries)
+
+        assertEquals(TorrentPickerFilter.availableQualities(entries), facets.qualities)
+        assertEquals(TorrentPickerFilter.hasHdrMix(entries), facets.hasHdrMix)
+        assertEquals(TorrentPickerFilter.availableAudioFilters(entries), facets.audioFilters)
+
+        val viaAnalyzed = TorrentPickerFilter.prepareAnalyzed(entries.map { it.analyzed })
+        assertEquals(entries, viaAnalyzed)
+    }
 }

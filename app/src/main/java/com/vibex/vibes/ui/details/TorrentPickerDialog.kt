@@ -79,15 +79,17 @@ fun TorrentPickerDialog(
     errorMessage: String?,
     onSelectTorrent: (JacRedResult) -> Unit,
     onDismiss: () -> Unit,
-    targetEpisodeLabel: String? = null
+    targetEpisodeLabel: String? = null,
+    precomputedEntries: List<TorrentPickerEntry>? = null
 ) {
     val firstRowFocus = remember { FocusRequester() }
     val closeBtnFocus = remember { FocusRequester() }
     val torrentListState = rememberLazyListState()
-    val allEntries = remember(results) { TorrentPickerFilter.prepare(results) }
-    val availableQualities = remember(allEntries) { TorrentPickerFilter.availableQualities(allEntries) }
-    val showHdrToggle = remember(allEntries) { TorrentPickerFilter.hasHdrMix(allEntries) }
-    val availableAudioFilters = remember(allEntries) { TorrentPickerFilter.availableAudioFilters(allEntries) }
+    val allEntries = precomputedEntries ?: remember(results) { TorrentPickerFilter.prepare(results) }
+    val facets = remember(allEntries) { TorrentPickerFilter.computeFacets(allEntries) }
+    val availableQualities = facets.qualities
+    val showHdrToggle = facets.hasHdrMix
+    val availableAudioFilters = facets.audioFilters
 
     var sortMode by remember(results) { mutableStateOf(TorrentSortMode.BEST) }
     var qualityFilter by remember(results) { mutableStateOf(TorrentQualityFilter.ALL) }

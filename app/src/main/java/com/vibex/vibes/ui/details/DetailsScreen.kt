@@ -929,6 +929,7 @@ fun DetailsScreen(
                 results = state.torrents,
                 errorMessage = state.pickerError,
                 targetEpisodeLabel = state.pickerEpisodeLabel,
+                precomputedEntries = state.pickerEntries.takeIf { it.isNotEmpty() },
                 onSelectTorrent = { vm.selectTorrent(it) },
                 onDismiss = { vm.closePicker() }
             )

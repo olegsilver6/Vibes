@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class DetailsUiState(
     val isLoading: Boolean = true,
@@ -37,6 +38,7 @@ data class DetailsUiState(
     val showPicker: Boolean = false,
     val isSearchingTorrents: Boolean = false,
     val torrents: List<JacRedResult> = emptyList(),
+    val pickerEntries: List<TorrentPickerEntry> = emptyList(),
     val pickerEpisodeLabel: String? = null,
     val pickerError: String? = null,
     val tmdbProxyUrl: String = ""
@@ -270,11 +272,15 @@ class DetailsViewModel(application: Application) : AndroidViewModel(application)
             ).collect { st ->
                 _uiState.update { it.copy(launchState = st) }
                 if (st is LaunchState.FallbackManual) {
+                    val prepared = if (st.cachedResults.isNotEmpty()) {
+                        withContext(Dispatchers.Default) { TorrentPickerFilter.prepare(st.cachedResults) }
+                    } else null
                     delay(1800)
                     _uiState.update {
                         it.copy(
                             launchState = LaunchState.Idle,
-                            torrents = if (st.cachedResults.isNotEmpty()) st.cachedResults else it.torrents
+                            torrents = if (st.cachedResults.isNotEmpty()) st.cachedResults else it.torrents,
+                            pickerEntries = prepared ?: it.pickerEntries
                         )
                     }
                 }
@@ -298,6 +304,7 @@ class DetailsViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(
                     launchState = LaunchState.Idle,
                     torrents = emptyList(),
+                    pickerEntries = emptyList(),
                     pickerEpisodeLabel = null
                 )
             }
@@ -355,18 +362,25 @@ class DetailsViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _uiState.update { it.copy(isSearchingTorrents = true, pickerError = null) }
             val s = app.settingsRepository.current()
-            val results = jacRed.search(
+            val rawResults = jacRed.search(
                 title = d.displayTitle,
                 originalTitle = d.displayOriginalTitle,
                 year = d.year.toIntOrNull() ?: 0,
                 isSerial = d.isTv
-            ).filter { AutoplayRanker.matchesSettings(AutoplayRanker.analyze(it), s.maxQuality, s.hdrEnabled) }
-                .sortedByDescending { it.seeders }
+            )
+            val entries = withContext(Dispatchers.Default) {
+                val analyzed = rawResults
+                    .map(AutoplayRanker::analyze)
+                    .filter { AutoplayRanker.matchesSettings(it, s.maxQuality, s.hdrEnabled) }
+                    .sortedByDescending { it.seeds }
+                TorrentPickerFilter.prepareAnalyzed(analyzed)
+            }
             _uiState.update {
                 it.copy(
                     isSearchingTorrents = false,
-                    torrents = results,
-                    pickerError = if (results.isEmpty()) "Подходящие раздачи не найдены" else null
+                    torrents = entries.map { e -> e.item },
+                    pickerEntries = entries,
+                    pickerError = if (entries.isEmpty()) "Подходящие раздачи не найдены" else null
                 )
             }
         }
@@ -375,6 +389,7 @@ class DetailsViewModel(application: Application) : AndroidViewModel(application)
     fun selectTorrent(item: JacRedResult) {
         val d = _uiState.value.details ?: return
         val pool = _uiState.value.torrents
+        val preAnalyzed = _uiState.value.pickerEntries.map { it.analyzed }.takeIf { it.isNotEmpty() }
         val season: Int
         val episode: Int
         val epTitle: String
@@ -405,15 +420,20 @@ class DetailsViewModel(application: Application) : AndroidViewModel(application)
                 allPickerResults = pool,
                 season = season,
                 episode = episode,
-                episodeTitle = epTitle
+                episodeTitle = epTitle,
+                preAnalyzedPool = preAnalyzed
             ).collect { st ->
                 _uiState.update { it.copy(launchState = st) }
                 if (st is LaunchState.FallbackManual) {
+                    val prepared = if (st.cachedResults.isNotEmpty()) {
+                        withContext(Dispatchers.Default) { TorrentPickerFilter.prepare(st.cachedResults) }
+                    } else null
                     delay(2200)
                     _uiState.update {
                         it.copy(
                             launchState = LaunchState.Idle,
-                            torrents = if (st.cachedResults.isNotEmpty()) st.cachedResults else it.torrents
+                            torrents = if (st.cachedResults.isNotEmpty()) st.cachedResults else it.torrents,
+                            pickerEntries = prepared ?: it.pickerEntries
                         )
                     }
                 }

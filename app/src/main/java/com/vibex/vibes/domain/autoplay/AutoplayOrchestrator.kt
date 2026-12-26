@@ -343,7 +343,8 @@ class AutoplayOrchestrator(
         allPickerResults: List<JacRedResult>,
         season: Int = 0,
         episode: Int = 0,
-        episodeTitle: String = ""
+        episodeTitle: String = "",
+        preAnalyzedPool: List<AnalyzedRelease>? = null
     ): Flow<LaunchState> = flow {
         var activeHash = ""
         val skipKeys = mutableSetOf<String>()
@@ -416,21 +417,24 @@ class AutoplayOrchestrator(
                 activeHash = ""
             }
 
-            val pool = if (allPickerResults.any { it.uniqueKey != selected.uniqueKey }) {
-                allPickerResults
+            val analyzedPool = if (!preAnalyzedPool.isNullOrEmpty() && preAnalyzedPool.any { it.key != selected.uniqueKey }) {
+                preAnalyzedPool.filter { AutoplayRanker.matchesSettings(it, settings.maxQuality, settings.hdrEnabled) }
             } else {
-                emit(LaunchState.SearchingReleases)
-                jacRedClient.search(
-                    title = details.displayTitle,
-                    originalTitle = details.displayOriginalTitle,
-                    year = details.year.toIntOrNull() ?: 0,
-                    isSerial = details.isTv
-                )
+                val pool = if (allPickerResults.any { it.uniqueKey != selected.uniqueKey }) {
+                    allPickerResults
+                } else {
+                    emit(LaunchState.SearchingReleases)
+                    jacRedClient.search(
+                        title = details.displayTitle,
+                        originalTitle = details.displayOriginalTitle,
+                        year = details.year.toIntOrNull() ?: 0,
+                        isSerial = details.isTv
+                    )
+                }
+                pool
+                    .map(AutoplayRanker::analyze)
+                    .filter { AutoplayRanker.matchesSettings(it, settings.maxQuality, settings.hdrEnabled) }
             }
-
-            val analyzedPool = pool
-                .map(AutoplayRanker::analyze)
-                .filter { AutoplayRanker.matchesSettings(it, settings.maxQuality, settings.hdrEnabled) }
 
             val seasonCounts = details.seasons
                 .filter { it.seasonNumber > 0 }

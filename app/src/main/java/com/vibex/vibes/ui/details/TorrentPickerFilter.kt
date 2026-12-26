@@ -39,63 +39,101 @@ data class TorrentPickerEntry(
         get() = analyzed.isHdr || hasDv
 }
 
+data class PickerFacets(
+    val qualities: List<TorrentQualityFilter>,
+    val hasHdrMix: Boolean,
+    val audioFilters: List<TorrentAudioFilter>
+)
+
 object TorrentPickerFilter {
 
-    private val RE_DV = Regex("""dolby\s*vision|\bdovi\b|\bdv\b""", RegexOption.IGNORE_CASE)
     private val RE_ORIG_TITLE = Regex("""\b(eng|english|orig|original|sub)\b|ориг|англ""", RegexOption.IGNORE_CASE)
 
-    fun prepare(results: List<JacRedResult>): List<TorrentPickerEntry> = results.map { item ->
-        val analyzed = AutoplayRanker.analyze(item)
-        val hasDv = analyzed.isDvOnly || RE_DV.containsMatchIn(item.title)
-        val hasOriginalTrack = analyzed.audio.any { it.lang.isNotEmpty() && it.lang != "rus" } ||
-            RE_ORIG_TITLE.containsMatchIn(item.title)
-        val resBonus = when {
-            analyzed.resolution >= 2160 -> 14.0
-            analyzed.resolution >= 1080 -> 9.0
-            analyzed.resolution >= 720 -> 4.0
-            else -> 0.0
+    fun prepare(results: List<JacRedResult>): List<TorrentPickerEntry> =
+        prepareAnalyzed(results.map(AutoplayRanker::analyze))
+
+    fun prepareAnalyzed(analyzedList: List<AnalyzedRelease>): List<TorrentPickerEntry> =
+        analyzedList.map { analyzed ->
+            val item = analyzed.item
+            val hasDv = analyzed.hasDvTag
+            val hasOriginalTrack = analyzed.audio.any { it.lang.isNotEmpty() && it.lang != "rus" } ||
+                RE_ORIG_TITLE.containsMatchIn(item.title)
+            val resBonus = when {
+                analyzed.resolution >= 2160 -> 14.0
+                analyzed.resolution >= 1080 -> 9.0
+                analyzed.resolution >= 720 -> 4.0
+                else -> 0.0
+            }
+            val audioBonus = (if (analyzed.rusAudioCount > 0) 6.0 else 0.0) +
+                (if (analyzed.isDub) 4.0 else 0.0)
+            val hdrBonus = if (analyzed.isHdr || hasDv) 2.5 else 0.0
+            val seedsScore = ln((analyzed.seeds.coerceAtLeast(0) + 1).toDouble()) / ln(10.0) * 10.0
+            TorrentPickerEntry(
+                item = item,
+                analyzed = analyzed,
+                hasDv = hasDv,
+                hasOriginalTrack = hasOriginalTrack,
+                smartScore = seedsScore + resBonus + audioBonus + hdrBonus
+            )
         }
-        val audioBonus = (if (analyzed.rusAudioCount > 0) 6.0 else 0.0) +
-            (if (analyzed.isDub) 4.0 else 0.0)
-        val hdrBonus = if (analyzed.isHdr || hasDv) 2.5 else 0.0
-        val seedsScore = ln((analyzed.seeds.coerceAtLeast(0) + 1).toDouble()) / ln(10.0) * 10.0
-        TorrentPickerEntry(
-            item = item,
-            analyzed = analyzed,
-            hasDv = hasDv,
-            hasOriginalTrack = hasOriginalTrack,
-            smartScore = seedsScore + resBonus + audioBonus + hdrBonus
+
+    fun computeFacets(entries: List<TorrentPickerEntry>): PickerFacets {
+        val total = entries.size
+        if (total == 0) {
+            return PickerFacets(
+                qualities = listOf(TorrentQualityFilter.ALL),
+                hasHdrMix = false,
+                audioFilters = listOf(TorrentAudioFilter.ALL)
+            )
+        }
+        var has4k = false
+        var has1080 = false
+        var has720 = false
+        var hdrCount = 0
+        var dubCount = 0
+        var rusCount = 0
+        var origCount = 0
+
+        for (e in entries) {
+            val res = e.analyzed.resolution
+            when {
+                res >= 2160 -> has4k = true
+                res in 1080..2159 -> has1080 = true
+                res in 720..1079 -> has720 = true
+            }
+            if (e.isHdrOrDv) hdrCount++
+            if (e.analyzed.isDub) dubCount++
+            if (e.analyzed.rusAudioCount > 0) rusCount++
+            if (e.hasOriginalTrack) origCount++
+        }
+
+        val qualities = buildList {
+            add(TorrentQualityFilter.ALL)
+            if (has4k) add(TorrentQualityFilter.UHD_4K)
+            if (has1080) add(TorrentQualityFilter.FHD_1080)
+            if (has720) add(TorrentQualityFilter.HD_720)
+        }
+        val audioFilters = buildList {
+            add(TorrentAudioFilter.ALL)
+            if (dubCount in 1 until total) add(TorrentAudioFilter.DUB)
+            if (rusCount in 1 until total) add(TorrentAudioFilter.RUS)
+            if (origCount in 1 until total) add(TorrentAudioFilter.ORIGINAL)
+        }
+        return PickerFacets(
+            qualities = qualities,
+            hasHdrMix = hdrCount in 1 until total,
+            audioFilters = audioFilters
         )
     }
 
-    fun availableQualities(entries: List<TorrentPickerEntry>): List<TorrentQualityFilter> {
-        val present = buildList {
-            add(TorrentQualityFilter.ALL)
-            if (entries.any { it.analyzed.resolution >= 2160 }) add(TorrentQualityFilter.UHD_4K)
-            if (entries.any { it.analyzed.resolution in 1080..2159 }) add(TorrentQualityFilter.FHD_1080)
-            if (entries.any { it.analyzed.resolution in 720..1079 }) add(TorrentQualityFilter.HD_720)
-        }
-        return present
-    }
+    fun availableQualities(entries: List<TorrentPickerEntry>): List<TorrentQualityFilter> =
+        computeFacets(entries).qualities
 
-    fun hasHdrMix(entries: List<TorrentPickerEntry>): Boolean {
-        val hdrCount = entries.count { it.isHdrOrDv }
-        return hdrCount in 1 until entries.size
-    }
+    fun hasHdrMix(entries: List<TorrentPickerEntry>): Boolean =
+        computeFacets(entries).hasHdrMix
 
-    fun availableAudioFilters(entries: List<TorrentPickerEntry>): List<TorrentAudioFilter> {
-        val total = entries.size
-        if (total == 0) return listOf(TorrentAudioFilter.ALL)
-        return buildList {
-            add(TorrentAudioFilter.ALL)
-            val dubCount = entries.count { it.analyzed.isDub }
-            if (dubCount in 1 until total) add(TorrentAudioFilter.DUB)
-            val rusCount = entries.count { it.analyzed.rusAudioCount > 0 }
-            if (rusCount in 1 until total) add(TorrentAudioFilter.RUS)
-            val origCount = entries.count { it.hasOriginalTrack }
-            if (origCount in 1 until total) add(TorrentAudioFilter.ORIGINAL)
-        }
-    }
+    fun availableAudioFilters(entries: List<TorrentPickerEntry>): List<TorrentAudioFilter> =
+        computeFacets(entries).audioFilters
 
     fun apply(
         entries: List<TorrentPickerEntry>,
