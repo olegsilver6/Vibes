@@ -819,13 +819,14 @@ class AutoplayOrchestrator(
                 ?: ParsedEpisode(fallbackSeason, idx + 1))
         }
         val distinctSeasons = parsedVideos.map { it.second.season }.distinct()
+        val proxyUrl = settingsRepository.current().tmdbProxyUrl
         val seasonsData = coroutineScope {
             distinctSeasons.map { seasonNum ->
                 async {
                     val sd = tmdbClient.seasonDetails(details.id, seasonNum)
                     seasonNum to sd?.episodes?.associate {
                         it.episodeNumber to (it.name to it.stillPath?.let { p ->
-                            tmdbClient.imageUrlSync(p, "w500")
+                            tmdbClient.imageUrlSync(p, "w500", proxyUrl)
                         })
                     }.orEmpty()
                 }

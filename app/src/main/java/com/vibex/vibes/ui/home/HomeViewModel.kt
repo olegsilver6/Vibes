@@ -69,7 +69,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _heroState = MutableStateFlow(HeroState())
     val heroState: StateFlow<HeroState> = _heroState.asStateFlow()
 
-    private val logoCache = LruCache<String, String>(100)
     private val overviewCache = LruCache<String, String>(100)
     private var loadedMode: String? = null
     private var loadedFilterMode: CatalogFilterMode? = null
@@ -88,6 +87,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     val curMode = loadedMode
                     if (curMode != null && loadedFilterMode != null && loadedFilterMode != filterMode) {
                         load(curMode, _catalogState.value.selectedGenreId, force = true)
+                    }
+                }
+        }
+        viewModelScope.launch {
+            app.settingsRepository.settings
+                .map { it.tmdbProxyUrl }
+                .distinctUntilChanged()
+                .collect { proxy ->
+                    _catalogState.update {
+                        if (it.tmdbProxyUrl == proxy) it else it.copy(tmdbProxyUrl = proxy)
                     }
                 }
         }
@@ -159,7 +168,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                                     val firstHero = orderedRows.firstOrNull()?.items?.firstOrNull { !it.backdropPath.isNullOrBlank() }
                                         ?: orderedRows.firstOrNull()?.items?.firstOrNull()
                                     if (firstHero != null) {
-                                        _heroState.value = HeroState(item = firstHero, logoUrl = cachedLogoOrNull(firstHero.mediaKey))
+                                        _heroState.value = HeroState(item = firstHero, logoUrl = cachedLogoUrlOrNull(firstHero))
                                         heroToLoad = firstHero
                                     }
                                 }
@@ -209,7 +218,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 val firstHero = allRows.firstOrNull()?.items?.firstOrNull { !it.backdropPath.isNullOrBlank() }
                     ?: allRows.firstOrNull()?.items?.firstOrNull()
                 if (firstHero != null) {
-                    _heroState.value = HeroState(item = firstHero, logoUrl = cachedLogoOrNull(firstHero.mediaKey))
+                    _heroState.value = HeroState(item = firstHero, logoUrl = cachedLogoUrlOrNull(firstHero))
                     fetchLogoFor(firstHero)
                     fetchOverviewIfNeeded(firstHero)
                 }
@@ -303,8 +312,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    private fun cachedLogoOrNull(key: String): String? =
-        logoCache.get(key)?.ifEmpty { null }
+    private fun cachedLogoUrlOrNull(item: TmdbItem): String? =
+        tmdb.cachedLogoPath(item.resolvedMediaType, item.id)?.let {
+            tmdb.imageUrlSync(it, "w500", _catalogState.value.tmdbProxyUrl)
+        }
 
     private fun cachedOverviewOrNull(key: String): String? =
         overviewCache.get(key)?.ifEmpty { null }
@@ -324,7 +335,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 overviewCache.put(item.mediaKey, item.overview)
                 item
             }
-            _heroState.value = HeroState(item = resolvedItem, logoUrl = cachedLogoOrNull(item.mediaKey))
+            _heroState.value = HeroState(item = resolvedItem, logoUrl = cachedLogoUrlOrNull(resolvedItem))
             fetchLogoFor(resolvedItem)
             fetchOverviewIfNeeded(resolvedItem)
         }
@@ -388,10 +399,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun fetchLogoFor(item: TmdbItem) {
         val key = item.mediaKey
-        val cached = logoCache.get(key)
-        if (cached != null) {
+        val cachedUrl = cachedLogoUrlOrNull(item)
+        if (cachedUrl != null) {
             _heroState.update {
-                if (it.item?.mediaKey == key) it.copy(logoUrl = cached.ifEmpty { null }) else it
+                if (it.item?.mediaKey == key) it.copy(logoUrl = cachedUrl) else it
             }
             return
         }
@@ -401,7 +412,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val logoUrl = bestPath?.let {
                 tmdb.imageUrlSync(it, "w500", _catalogState.value.tmdbProxyUrl)
             }
-            logoCache.put(key, logoUrl.orEmpty())
             _heroState.update {
                 if (it.item?.mediaKey == key) it.copy(logoUrl = logoUrl) else it
             }

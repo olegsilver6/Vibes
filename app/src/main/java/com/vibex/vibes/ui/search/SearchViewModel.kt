@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -39,8 +41,14 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         viewModelScope.launch {
-            val proxy = app.settingsRepository.current().tmdbProxyUrl
-            _uiState.update { it.copy(tmdbProxyUrl = proxy) }
+            app.settingsRepository.settings
+                .map { it.tmdbProxyUrl }
+                .distinctUntilChanged()
+                .collect { proxy ->
+                    _uiState.update {
+                        if (it.tmdbProxyUrl == proxy) it else it.copy(tmdbProxyUrl = proxy)
+                    }
+                }
         }
     }
 
