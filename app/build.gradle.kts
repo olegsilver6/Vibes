@@ -6,6 +6,12 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+val requestedAbis = (project.findProperty("abi") as? String)
+    ?.split(",")
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?.takeIf { it.isNotEmpty() }
+
 android {
     namespace = "com.vibex.vibes"
     compileSdk = 35
@@ -18,7 +24,7 @@ android {
         versionName = "1.4.0"
 
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            abiFilters += (requestedAbis ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64"))
         }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -61,12 +67,13 @@ android {
 
     applicationVariants.all {
         val variant = this
+        val abiSuffix = if (requestedAbis != null) "-${requestedAbis.joinToString("_")}" else ""
         outputs.all {
             val out = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
             out.outputFileName = if (variant.buildType.name == "release") {
-                "Vibes_${variant.versionName}.apk"
+                "Vibes_${variant.versionName}${abiSuffix}.apk"
             } else {
-                "Vibes_${variant.versionName}-${variant.buildType.name}.apk"
+                "Vibes_${variant.versionName}${abiSuffix}-${variant.buildType.name}.apk"
             }
         }
     }
