@@ -6,14 +6,14 @@ import java.time.LocalDate
  * Pure filtering and merging utilities for curating TMDB catalog feeds.
  */
 object TmdbCatalogFilter {
-    val CORE_LANGUAGES: Set<String> = setOf("en", "ru", "fr", "de", "es", "it", "sv", "no", "da")
-    const val CORE_LANGUAGES_PARAM: String = "en|ru|fr|de|es|it|sv|no|da"
+    val CORE_LANGUAGES: Set<String> = linkedSetOf("en", "ru", "fr", "de", "es", "it", "sv", "no", "da")
+    val CORE_LANGUAGES_PARAM: String = CORE_LANGUAGES.joinToString("|")
 
-    val EXCLUDED_MOVIE_GENRES: Set<Int> = setOf(99, 10770)
-    const val EXCLUDED_MOVIE_GENRES_PARAM: String = "99,10770"
+    val EXCLUDED_MOVIE_GENRES: Set<Int> = linkedSetOf(99, 10770)
+    val EXCLUDED_MOVIE_GENRES_PARAM: String = EXCLUDED_MOVIE_GENRES.joinToString(",")
 
-    val EXCLUDED_TV_GENRES: Set<Int> = setOf(99, 10762, 10763, 10764, 10766, 10767)
-    const val EXCLUDED_TV_GENRES_PARAM: String = "99,10762,10763,10764,10766,10767"
+    val EXCLUDED_TV_GENRES: Set<Int> = linkedSetOf(99, 10762, 10763, 10764, 10766, 10767)
+    val EXCLUDED_TV_GENRES_PARAM: String = EXCLUDED_TV_GENRES.joinToString(",")
 
     const val MOVIE_RELEASE_LAG_DAYS: Long = 45L
     const val DIGITAL_RELEASE_TYPES_PARAM: String = "4|5"

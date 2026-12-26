@@ -130,120 +130,106 @@ class TorrServerClient(
         }.getOrDefault(false)
     }
 
+    private suspend inline fun <reified T> postJson(
+        path: String,
+        body: JsonObject,
+        httpClient: OkHttpClient = fastClient,
+        opName: String
+    ): T? = withContext(Dispatchers.IO) {
+        val base = config.baseUrl
+        if (base.isBlank()) return@withContext null
+        runCatching {
+            val req = Request.Builder()
+                .url("$base$path")
+                .post(body.toString().toRequestBody(jsonMediaType))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    runCatching { Log.w(TAG, "$opName HTTP ${resp.code}") }
+                    return@use null
+                }
+                val raw = resp.body?.string() ?: return@use null
+                json.decodeFromString<T>(raw)
+            }
+        }.onFailure { err ->
+            runCatching { Log.w(TAG, "$opName failed: ${err::class.java.simpleName}: ${err.message}") }
+        }.getOrNull()
+    }
+
+    private suspend fun postJsonNoResponse(
+        path: String,
+        body: JsonObject,
+        httpClient: OkHttpClient = fastClient
+    ): Boolean = withContext(Dispatchers.IO) {
+        val base = config.baseUrl
+        if (base.isBlank()) return@withContext false
+        runCatching {
+            val req = Request.Builder()
+                .url("$base$path")
+                .post(body.toString().toRequestBody(jsonMediaType))
+                .build()
+            httpClient.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
     suspend fun addTorrent(
         link: String,
         title: String,
         poster: String = "",
         category: String = "movie",
         saveToDb: Boolean = true
-    ): TorrentStatus? = withContext(Dispatchers.IO) {
-        val base = config.baseUrl
-        if (base.isBlank()) return@withContext null
-        val body = buildJsonObject {
+    ): TorrentStatus? = postJson(
+        path = "/torrents",
+        body = buildJsonObject {
             put("action", "add")
             put("link", link)
             put("title", title.replace("??", "?"))
             put("poster", poster)
             put("save_to_db", saveToDb)
             put("category", category)
-        }.toString()
+        },
+        httpClient = client,
+        opName = "addTorrent"
+    )
 
-        runCatching {
-            val req = Request.Builder()
-                .url("$base/torrents")
-                .post(body.toRequestBody(jsonMediaType))
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    runCatching { Log.w(TAG, "addTorrent HTTP ${resp.code}") }
-                    return@use null
-                }
-                val raw = resp.body?.string() ?: return@use null
-                json.decodeFromString<TorrentStatus>(raw)
-            }
-        }.onFailure { err ->
-            runCatching { Log.w(TAG, "addTorrent failed: ${err::class.java.simpleName}: ${err.message}") }
-        }.getOrNull()
-    }
-
-    suspend fun getTorrent(hash: String): TorrentStatus? = withContext(Dispatchers.IO) {
-        val base = config.baseUrl
-        if (base.isBlank()) return@withContext null
-        val body = buildJsonObject {
+    suspend fun getTorrent(hash: String): TorrentStatus? = postJson(
+        path = "/torrents",
+        body = buildJsonObject {
             put("action", "get")
             put("hash", hash)
-        }.toString()
+        },
+        opName = "getTorrent($hash)"
+    )
 
-        runCatching {
-            val req = Request.Builder()
-                .url("$base/torrents")
-                .post(body.toRequestBody(jsonMediaType))
-                .build()
-            fastClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    runCatching { Log.w(TAG, "getTorrent HTTP ${resp.code} for $hash") }
-                    return@use null
-                }
-                val raw = resp.body?.string() ?: return@use null
-                json.decodeFromString<TorrentStatus>(raw)
+    suspend fun dropTorrent(hash: String) {
+        if (hash.isBlank()) return
+        postJsonNoResponse(
+            path = "/torrents",
+            body = buildJsonObject {
+                put("action", "drop")
+                put("hash", hash)
             }
-        }.onFailure { err ->
-            runCatching { Log.w(TAG, "getTorrent failed ($hash): ${err::class.java.simpleName}: ${err.message}") }
-        }.getOrNull()
+        )
     }
 
-    suspend fun dropTorrent(hash: String) = withContext(Dispatchers.IO) {
-        val base = config.baseUrl
-        if (base.isBlank() || hash.isBlank()) return@withContext
-        val body = buildJsonObject {
-            put("action", "drop")
-            put("hash", hash)
-        }.toString()
-        runCatching {
-            val req = Request.Builder()
-                .url("$base/torrents")
-                .post(body.toRequestBody(jsonMediaType))
-                .build()
-            fastClient.newCall(req).execute().close()
-        }
+    suspend fun removeTorrent(hash: String) {
+        if (hash.isBlank()) return
+        postJsonNoResponse(
+            path = "/torrents",
+            body = buildJsonObject {
+                put("action", "rem")
+                put("hash", hash)
+            }
+        )
     }
 
-    suspend fun removeTorrent(hash: String) = withContext(Dispatchers.IO) {
-        val base = config.baseUrl
-        if (base.isBlank() || hash.isBlank()) return@withContext
-        val body = buildJsonObject {
-            put("action", "rem")
-            put("hash", hash)
-        }.toString()
-        runCatching {
-            val req = Request.Builder()
-                .url("$base/torrents")
-                .post(body.toRequestBody(jsonMediaType))
-                .build()
-            fastClient.newCall(req).execute().close()
-        }
-    }
-
-    suspend fun listTorrents(): List<TorrentStatus> = withContext(Dispatchers.IO) {
-        val base = config.baseUrl
-        if (base.isBlank()) return@withContext emptyList()
-        val body = buildJsonObject {
+    suspend fun listTorrents(): List<TorrentStatus> = postJson<List<TorrentStatus>>(
+        path = "/torrents",
+        body = buildJsonObject {
             put("action", "list")
-        }.toString()
-        runCatching {
-            val req = Request.Builder()
-                .url("$base/torrents")
-                .post(body.toRequestBody(jsonMediaType))
-                .build()
-            fastClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use emptyList()
-                val raw = resp.body?.string() ?: return@use emptyList()
-                json.decodeFromString<List<TorrentStatus>>(raw)
-            }
-        }.onFailure { err ->
-            runCatching { Log.w(TAG, "listTorrents failed: ${err::class.java.simpleName}: ${err.message}") }
-        }.getOrDefault(emptyList())
-    }
+        },
+        opName = "listTorrents"
+    ).orEmpty()
 
     suspend fun pruneOldTorrents(keepHash: String, maxKeep: Int = 8) = withContext(Dispatchers.IO) {
         runCatching {
@@ -262,49 +248,39 @@ class TorrServerClient(
         }
     }
 
-    suspend fun updateSettings(cacheMb: Int, connectionsLimit: Int): Boolean =
-        withContext(Dispatchers.IO) {
-            val base = config.baseUrl
-            if (base.isBlank()) return@withContext false
-            runCatching {
-                val getBody = buildJsonObject { put("action", "get") }.toString()
-                val getReq = Request.Builder()
-                    .url("$base/settings")
-                    .post(getBody.toRequestBody(jsonMediaType))
-                    .build()
-                val currentObj = client.newCall(getReq).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use null
-                    val raw = resp.body?.string() ?: return@use null
-                    json.decodeFromString<JsonObject>(raw)
-                } ?: return@runCatching false
+    suspend fun updateSettings(cacheMb: Int, connectionsLimit: Int): Boolean {
+        val currentObj = postJson<JsonObject>(
+            path = "/settings",
+            body = buildJsonObject { put("action", "get") },
+            httpClient = client,
+            opName = "getSettings"
+        ) ?: return false
 
-                val updated = buildJsonObject {
-                    currentObj.forEach { (k, v) ->
-                        when (k) {
-                            "CacheSize" -> put(k, JsonPrimitive(cacheMb.toLong() * 1024L * 1024L))
-                            "ConnectionsLimit" -> put(k, JsonPrimitive(connectionsLimit))
-                            else -> put(k, v)
-                        }
-                    }
-                    if (!currentObj.containsKey("CacheSize")) {
-                        put("CacheSize", cacheMb.toLong() * 1024L * 1024L)
-                    }
-                    if (!currentObj.containsKey("ConnectionsLimit")) {
-                        put("ConnectionsLimit", connectionsLimit)
-                    }
+        val updated = buildJsonObject {
+            currentObj.forEach { (k, v) ->
+                when (k) {
+                    "CacheSize" -> put(k, JsonPrimitive(cacheMb.toLong() * 1024L * 1024L))
+                    "ConnectionsLimit" -> put(k, JsonPrimitive(connectionsLimit))
+                    else -> put(k, v)
                 }
-
-                val setBody = buildJsonObject {
-                    put("action", "set")
-                    put("sets", updated)
-                }.toString()
-                val setReq = Request.Builder()
-                    .url("$base/settings")
-                    .post(setBody.toRequestBody(jsonMediaType))
-                    .build()
-                client.newCall(setReq).execute().use { it.isSuccessful }
-            }.getOrDefault(false)
+            }
+            if (!currentObj.containsKey("CacheSize")) {
+                put("CacheSize", cacheMb.toLong() * 1024L * 1024L)
+            }
+            if (!currentObj.containsKey("ConnectionsLimit")) {
+                put("ConnectionsLimit", connectionsLimit)
+            }
         }
+
+        return postJsonNoResponse(
+            path = "/settings",
+            body = buildJsonObject {
+                put("action", "set")
+                put("sets", updated)
+            },
+            httpClient = client
+        )
+    }
 
     suspend fun triggerPreload(preloadUrl: String): Boolean = withContext(Dispatchers.IO) {
         runCatching {

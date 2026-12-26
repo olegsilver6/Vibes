@@ -106,6 +106,49 @@ class TmdbClient(
             }.getOrNull()
         }
 
+    private suspend fun discover(
+        mediaType: String,
+        sortBy: String = "popularity.desc",
+        page: Int = 1,
+        includeAdultParam: Boolean = true,
+        withGenres: Int? = null,
+        withoutGenres: String? = null,
+        withOriginalLanguage: String? = null,
+        withNetworks: String? = null,
+        voteCountGte: Int? = null,
+        voteAverageGte: Double? = null,
+        primaryReleaseDateGte: String? = null,
+        primaryReleaseDateLte: String? = null,
+        firstAirDateGte: String? = null,
+        firstAirDateLte: String? = null,
+        digitalOnlyCutoff: String? = null
+    ): List<TmdbItem> {
+        val params = buildList {
+            add("language=ru-RU")
+            if (includeAdultParam) add("include_adult=false")
+            add("sort_by=$sortBy")
+            withGenres?.let { add("with_genres=$it") }
+            withNetworks?.let { add("with_networks=$it") }
+            primaryReleaseDateGte?.let { add("primary_release_date.gte=$it") }
+            primaryReleaseDateLte?.let { add("primary_release_date.lte=$it") }
+            firstAirDateGte?.let { add("first_air_date.gte=$it") }
+            firstAirDateLte?.let { add("first_air_date.lte=$it") }
+            digitalOnlyCutoff?.let {
+                add("with_release_type=${TmdbCatalogFilter.DIGITAL_RELEASE_TYPES_PARAM}")
+                add("release_date.lte=$it")
+            }
+            voteCountGte?.let { add("vote_count.gte=$it") }
+            voteAverageGte?.let { add("vote_average.gte=$it") }
+            withOriginalLanguage?.let { add("with_original_language=$it") }
+            withoutGenres?.let { add("without_genres=$it") }
+            add("page=$page")
+        }
+        return get<TmdbPagedResponse>("discover/$mediaType?${params.joinToString("&")}")
+            ?.results
+            ?.map { it.copy(mediaType = mediaType) }
+            .orEmpty()
+    }
+
     suspend fun trendingAll(strict: Boolean = true): List<TmdbItem> =
         cachedFeed("trendingAll:$strict") {
             val raw = get<TmdbPagedResponse>("trending/all/week?language=ru-RU")
@@ -129,26 +172,31 @@ class TmdbClient(
         cachedFeed("freshMovies:$strict") {
             if (!strict) return@cachedFeed nowPlayingMovies(page = 1, strict = false)
             val movieCut = TmdbCatalogFilter.movieCutoffDate()
+            val digitalCut = TmdbCatalogFilter.tvCutoffDate()
             val yearAgo = TmdbCatalogFilter.oneYearAgoDate()
             coroutineScope {
                 val core = async {
-                    get<TmdbPagedResponse>(
-                        "discover/movie?language=ru-RU&include_adult=false&sort_by=popularity.desc" +
-                            "&primary_release_date.gte=$yearAgo&primary_release_date.lte=$movieCut" +
-                            "&with_release_type=${TmdbCatalogFilter.DIGITAL_RELEASE_TYPES_PARAM}&release_date.lte=${TmdbCatalogFilter.tvCutoffDate()}" +
-                            "&vote_count.gte=200&vote_average.gte=6.4" +
-                            "&with_original_language=${TmdbCatalogFilter.CORE_LANGUAGES_PARAM}" +
-                            "&without_genres=${TmdbCatalogFilter.EXCLUDED_MOVIE_GENRES_PARAM}&page=1"
-                    )?.results?.map { it.copy(mediaType = "movie") }.orEmpty()
+                    discover(
+                        mediaType = "movie",
+                        primaryReleaseDateGte = yearAgo,
+                        primaryReleaseDateLte = movieCut,
+                        digitalOnlyCutoff = digitalCut,
+                        voteCountGte = 200,
+                        voteAverageGte = 6.4,
+                        withOriginalLanguage = TmdbCatalogFilter.CORE_LANGUAGES_PARAM,
+                        withoutGenres = TmdbCatalogFilter.EXCLUDED_MOVIE_GENRES_PARAM
+                    )
                 }
                 val global = async {
-                    get<TmdbPagedResponse>(
-                        "discover/movie?language=ru-RU&include_adult=false&sort_by=popularity.desc" +
-                            "&primary_release_date.gte=$yearAgo&primary_release_date.lte=$movieCut" +
-                            "&with_release_type=${TmdbCatalogFilter.DIGITAL_RELEASE_TYPES_PARAM}&release_date.lte=${TmdbCatalogFilter.tvCutoffDate()}" +
-                            "&vote_count.gte=1500&vote_average.gte=7.2" +
-                            "&without_genres=${TmdbCatalogFilter.EXCLUDED_MOVIE_GENRES_PARAM}&page=1"
-                    )?.results?.map { it.copy(mediaType = "movie") }.orEmpty()
+                    discover(
+                        mediaType = "movie",
+                        primaryReleaseDateGte = yearAgo,
+                        primaryReleaseDateLte = movieCut,
+                        digitalOnlyCutoff = digitalCut,
+                        voteCountGte = 1500,
+                        voteAverageGte = 7.2,
+                        withoutGenres = TmdbCatalogFilter.EXCLUDED_MOVIE_GENRES_PARAM
+                    )
                 }
                 TmdbCatalogFilter.mergeUnique(core.await(), global.await())
             }
@@ -161,21 +209,25 @@ class TmdbClient(
             val yearAgo = TmdbCatalogFilter.oneYearAgoDate()
             coroutineScope {
                 val core = async {
-                    get<TmdbPagedResponse>(
-                        "discover/tv?language=ru-RU&include_adult=false&sort_by=popularity.desc" +
-                            "&first_air_date.gte=$yearAgo&first_air_date.lte=$tvCut" +
-                            "&vote_count.gte=100&vote_average.gte=6.8" +
-                            "&with_original_language=${TmdbCatalogFilter.CORE_LANGUAGES_PARAM}" +
-                            "&without_genres=${TmdbCatalogFilter.EXCLUDED_TV_GENRES_PARAM}&page=1"
-                    )?.results?.map { it.copy(mediaType = "tv") }.orEmpty()
+                    discover(
+                        mediaType = "tv",
+                        firstAirDateGte = yearAgo,
+                        firstAirDateLte = tvCut,
+                        voteCountGte = 100,
+                        voteAverageGte = 6.8,
+                        withOriginalLanguage = TmdbCatalogFilter.CORE_LANGUAGES_PARAM,
+                        withoutGenres = TmdbCatalogFilter.EXCLUDED_TV_GENRES_PARAM
+                    )
                 }
                 val global = async {
-                    get<TmdbPagedResponse>(
-                        "discover/tv?language=ru-RU&include_adult=false&sort_by=popularity.desc" +
-                            "&first_air_date.gte=$yearAgo&first_air_date.lte=$tvCut" +
-                            "&vote_count.gte=1000&vote_average.gte=7.2" +
-                            "&without_genres=${TmdbCatalogFilter.EXCLUDED_TV_GENRES_PARAM}&page=1"
-                    )?.results?.map { it.copy(mediaType = "tv") }.orEmpty()
+                    discover(
+                        mediaType = "tv",
+                        firstAirDateGte = yearAgo,
+                        firstAirDateLte = tvCut,
+                        voteCountGte = 1000,
+                        voteAverageGte = 7.2,
+                        withoutGenres = TmdbCatalogFilter.EXCLUDED_TV_GENRES_PARAM
+                    )
                 }
                 TmdbCatalogFilter.mergeUnique(core.await(), global.await())
             }
@@ -188,19 +240,18 @@ class TmdbClient(
         strict: Boolean = true,
         includeKorean: Boolean = false
     ): List<TmdbItem> = cachedFeed("network:$networkIds:$minVotes:$minRating:$strict:$includeKorean") {
-        val tvCut = TmdbCatalogFilter.tvCutoffDate()
-        val filterPart = if (strict) {
-            val langs = if (includeKorean) "${TmdbCatalogFilter.CORE_LANGUAGES_PARAM}|ko"
-            else TmdbCatalogFilter.CORE_LANGUAGES_PARAM
-            "&vote_count.gte=$minVotes&vote_average.gte=$minRating" +
-                "&with_original_language=$langs" +
-                "&without_genres=${TmdbCatalogFilter.EXCLUDED_TV_GENRES_PARAM}" +
-                "&first_air_date.lte=$tvCut"
-        } else ""
-        val list = get<TmdbPagedResponse>(
-            "discover/tv?language=ru-RU&include_adult=false&sort_by=popularity.desc" +
-                "&with_networks=$networkIds$filterPart&page=1"
-        )?.results?.map { it.copy(mediaType = "tv") }.orEmpty()
+        val list = discover(
+            mediaType = "tv",
+            withNetworks = networkIds,
+            voteCountGte = minVotes.takeIf { strict },
+            voteAverageGte = minRating.takeIf { strict },
+            withOriginalLanguage = if (strict) {
+                if (includeKorean) "${TmdbCatalogFilter.CORE_LANGUAGES_PARAM}|ko"
+                else TmdbCatalogFilter.CORE_LANGUAGES_PARAM
+            } else null,
+            withoutGenres = TmdbCatalogFilter.EXCLUDED_TV_GENRES_PARAM.takeIf { strict },
+            firstAirDateLte = if (strict) TmdbCatalogFilter.tvCutoffDate() else null
+        )
         if (strict && includeKorean) {
             list.filter {
                 val lang = it.originalLanguage?.lowercase().orEmpty()
@@ -216,25 +267,30 @@ class TmdbClient(
                     ?.results?.map { it.copy(mediaType = "movie") }.orEmpty()
             }
             val movieCut = TmdbCatalogFilter.movieCutoffDate()
+            val digitalCut = TmdbCatalogFilter.tvCutoffDate()
             coroutineScope {
                 val core = async {
-                    get<TmdbPagedResponse>(
-                        "discover/movie?language=ru-RU&include_adult=false&sort_by=popularity.desc" +
-                            "&vote_count.gte=400&vote_average.gte=6.2" +
-                            "&with_original_language=${TmdbCatalogFilter.CORE_LANGUAGES_PARAM}" +
-                            "&without_genres=${TmdbCatalogFilter.EXCLUDED_MOVIE_GENRES_PARAM}" +
-                            "&with_release_type=${TmdbCatalogFilter.DIGITAL_RELEASE_TYPES_PARAM}&release_date.lte=${TmdbCatalogFilter.tvCutoffDate()}" +
-                            "&primary_release_date.lte=$movieCut&page=$page"
-                    )?.results?.map { it.copy(mediaType = "movie") }.orEmpty()
+                    discover(
+                        mediaType = "movie",
+                        page = page,
+                        voteCountGte = 400,
+                        voteAverageGte = 6.2,
+                        withOriginalLanguage = TmdbCatalogFilter.CORE_LANGUAGES_PARAM,
+                        withoutGenres = TmdbCatalogFilter.EXCLUDED_MOVIE_GENRES_PARAM,
+                        digitalOnlyCutoff = digitalCut,
+                        primaryReleaseDateLte = movieCut
+                    )
                 }
                 val global = async {
-                    get<TmdbPagedResponse>(
-                        "discover/movie?language=ru-RU&include_adult=false&sort_by=popularity.desc" +
-                            "&vote_count.gte=2500&vote_average.gte=7.0" +
-                            "&without_genres=${TmdbCatalogFilter.EXCLUDED_MOVIE_GENRES_PARAM}" +
-                            "&with_release_type=${TmdbCatalogFilter.DIGITAL_RELEASE_TYPES_PARAM}&release_date.lte=${TmdbCatalogFilter.tvCutoffDate()}" +
-                            "&primary_release_date.lte=$movieCut&page=$page"
-                    )?.results?.map { it.copy(mediaType = "movie") }.orEmpty()
+                    discover(
+                        mediaType = "movie",
+                        page = page,
+                        voteCountGte = 2500,
+                        voteAverageGte = 7.0,
+                        withoutGenres = TmdbCatalogFilter.EXCLUDED_MOVIE_GENRES_PARAM,
+                        digitalOnlyCutoff = digitalCut,
+                        primaryReleaseDateLte = movieCut
+                    )
                 }
                 TmdbCatalogFilter.mergeUnique(core.await(), global.await())
             }
@@ -253,14 +309,15 @@ class TmdbClient(
                 return@cachedFeed get<TmdbPagedResponse>("movie/top_rated?language=ru-RU&page=$page")
                     ?.results?.map { it.copy(mediaType = "movie") }.orEmpty()
             }
-            val movieCut = TmdbCatalogFilter.movieCutoffDate()
-            get<TmdbPagedResponse>(
-                "discover/movie?language=ru-RU&include_adult=false&sort_by=vote_average.desc" +
-                    "&vote_count.gte=2000" +
-                    "&with_original_language=${TmdbCatalogFilter.CORE_LANGUAGES_PARAM}" +
-                    "&without_genres=${TmdbCatalogFilter.EXCLUDED_MOVIE_GENRES_PARAM}" +
-                    "&primary_release_date.lte=$movieCut&page=$page"
-            )?.results?.map { it.copy(mediaType = "movie") }.orEmpty()
+            discover(
+                mediaType = "movie",
+                sortBy = "vote_average.desc",
+                page = page,
+                voteCountGte = 2000,
+                withOriginalLanguage = TmdbCatalogFilter.CORE_LANGUAGES_PARAM,
+                withoutGenres = TmdbCatalogFilter.EXCLUDED_MOVIE_GENRES_PARAM,
+                primaryReleaseDateLte = TmdbCatalogFilter.movieCutoffDate()
+            )
         }
 
     suspend fun popularSeries(page: Int = 1, strict: Boolean = true): List<TmdbItem> =
@@ -272,21 +329,25 @@ class TmdbClient(
             val tvCut = TmdbCatalogFilter.tvCutoffDate()
             coroutineScope {
                 val core = async {
-                    get<TmdbPagedResponse>(
-                        "discover/tv?language=ru-RU&include_adult=false&sort_by=popularity.desc" +
-                            "&vote_count.gte=200&vote_average.gte=6.5" +
-                            "&with_original_language=${TmdbCatalogFilter.CORE_LANGUAGES_PARAM}" +
-                            "&without_genres=${TmdbCatalogFilter.EXCLUDED_TV_GENRES_PARAM}" +
-                            "&first_air_date.lte=$tvCut&page=$page"
-                    )?.results?.map { it.copy(mediaType = "tv") }.orEmpty()
+                    discover(
+                        mediaType = "tv",
+                        page = page,
+                        voteCountGte = 200,
+                        voteAverageGte = 6.5,
+                        withOriginalLanguage = TmdbCatalogFilter.CORE_LANGUAGES_PARAM,
+                        withoutGenres = TmdbCatalogFilter.EXCLUDED_TV_GENRES_PARAM,
+                        firstAirDateLte = tvCut
+                    )
                 }
                 val global = async {
-                    get<TmdbPagedResponse>(
-                        "discover/tv?language=ru-RU&include_adult=false&sort_by=popularity.desc" +
-                            "&vote_count.gte=1500&vote_average.gte=7.2" +
-                            "&without_genres=${TmdbCatalogFilter.EXCLUDED_TV_GENRES_PARAM}" +
-                            "&first_air_date.lte=$tvCut&page=$page"
-                    )?.results?.map { it.copy(mediaType = "tv") }.orEmpty()
+                    discover(
+                        mediaType = "tv",
+                        page = page,
+                        voteCountGte = 1500,
+                        voteAverageGte = 7.2,
+                        withoutGenres = TmdbCatalogFilter.EXCLUDED_TV_GENRES_PARAM,
+                        firstAirDateLte = tvCut
+                    )
                 }
                 TmdbCatalogFilter.mergeUnique(core.await(), global.await())
             }
@@ -304,30 +365,37 @@ class TmdbClient(
                 return@cachedFeed get<TmdbPagedResponse>("tv/top_rated?language=ru-RU&page=$page")
                     ?.results?.map { it.copy(mediaType = "tv") }.orEmpty()
             }
-            val tvCut = TmdbCatalogFilter.tvCutoffDate()
-            get<TmdbPagedResponse>(
-                "discover/tv?language=ru-RU&include_adult=false&sort_by=vote_average.desc" +
-                    "&vote_count.gte=800" +
-                    "&with_original_language=${TmdbCatalogFilter.CORE_LANGUAGES_PARAM}" +
-                    "&without_genres=${TmdbCatalogFilter.EXCLUDED_TV_GENRES_PARAM}" +
-                    "&first_air_date.lte=$tvCut&page=$page"
-            )?.results?.map { it.copy(mediaType = "tv") }.orEmpty()
+            discover(
+                mediaType = "tv",
+                sortBy = "vote_average.desc",
+                page = page,
+                voteCountGte = 800,
+                withOriginalLanguage = TmdbCatalogFilter.CORE_LANGUAGES_PARAM,
+                withoutGenres = TmdbCatalogFilter.EXCLUDED_TV_GENRES_PARAM,
+                firstAirDateLte = TmdbCatalogFilter.tvCutoffDate()
+            )
         }
 
     suspend fun animationMovies(page: Int = 1, strict: Boolean = true): List<TmdbItem> =
         cachedFeed("animationMovies:$page:$strict") {
             if (!strict) {
-                return@cachedFeed get<TmdbPagedResponse>("discover/movie?language=ru-RU&with_genres=16&sort_by=popularity.desc&page=$page")
-                    ?.results?.map { it.copy(mediaType = "movie") }.orEmpty()
+                return@cachedFeed discover(
+                    mediaType = "movie",
+                    page = page,
+                    includeAdultParam = false,
+                    withGenres = 16
+                )
             }
-            val movieCut = TmdbCatalogFilter.movieCutoffDate()
             // Allow Japanese anime classics as well as Pixar/DreamWorks
-            get<TmdbPagedResponse>(
-                "discover/movie?language=ru-RU&include_adult=false&with_genres=16" +
-                    "&sort_by=popularity.desc&vote_count.gte=500&vote_average.gte=6.8" +
-                    "&with_release_type=${TmdbCatalogFilter.DIGITAL_RELEASE_TYPES_PARAM}&release_date.lte=${TmdbCatalogFilter.tvCutoffDate()}" +
-                    "&primary_release_date.lte=$movieCut&page=$page"
-            )?.results?.map { it.copy(mediaType = "movie") }.orEmpty()
+            discover(
+                mediaType = "movie",
+                page = page,
+                withGenres = 16,
+                voteCountGte = 500,
+                voteAverageGte = 6.8,
+                digitalOnlyCutoff = TmdbCatalogFilter.tvCutoffDate(),
+                primaryReleaseDateLte = TmdbCatalogFilter.movieCutoffDate()
+            )
         }
 
     suspend fun discoverByGenre(
@@ -337,21 +405,28 @@ class TmdbClient(
         strict: Boolean = true
     ): List<TmdbItem> = cachedFeed("genre:$mediaType:$genreId:$page:$strict") {
         if (!strict) {
-            return@cachedFeed get<TmdbPagedResponse>("discover/$mediaType?language=ru-RU&with_genres=$genreId&sort_by=popularity.desc&vote_count.gte=50&page=$page")
-                ?.results?.map { it.copy(mediaType = mediaType) }.orEmpty()
+            return@cachedFeed discover(
+                mediaType = mediaType,
+                page = page,
+                includeAdultParam = false,
+                withGenres = genreId,
+                voteCountGte = 50
+            )
         }
         val isTv = mediaType == "tv"
-        val dateParam = if (isTv) "first_air_date.lte=${TmdbCatalogFilter.tvCutoffDate()}"
-        else "with_release_type=${TmdbCatalogFilter.DIGITAL_RELEASE_TYPES_PARAM}&release_date.lte=${TmdbCatalogFilter.tvCutoffDate()}&primary_release_date.lte=${TmdbCatalogFilter.movieCutoffDate()}"
-        val excluded = if (isTv) TmdbCatalogFilter.EXCLUDED_TV_GENRES_PARAM
-        else TmdbCatalogFilter.EXCLUDED_MOVIE_GENRES_PARAM
-        val minVotes = if (isTv) 120 else 250
-        val langParam = if (genreId == 16) "" else "&with_original_language=${TmdbCatalogFilter.CORE_LANGUAGES_PARAM}"
-        get<TmdbPagedResponse>(
-            "discover/$mediaType?language=ru-RU&include_adult=false&with_genres=$genreId" +
-                "&sort_by=popularity.desc&vote_count.gte=$minVotes&vote_average.gte=6.2" +
-                "$langParam&without_genres=$excluded&$dateParam&page=$page"
-        )?.results?.map { it.copy(mediaType = mediaType) }.orEmpty()
+        discover(
+            mediaType = mediaType,
+            page = page,
+            withGenres = genreId,
+            voteCountGte = if (isTv) 120 else 250,
+            voteAverageGte = 6.2,
+            withOriginalLanguage = if (genreId == 16) null else TmdbCatalogFilter.CORE_LANGUAGES_PARAM,
+            withoutGenres = if (isTv) TmdbCatalogFilter.EXCLUDED_TV_GENRES_PARAM
+            else TmdbCatalogFilter.EXCLUDED_MOVIE_GENRES_PARAM,
+            firstAirDateLte = if (isTv) TmdbCatalogFilter.tvCutoffDate() else null,
+            primaryReleaseDateLte = if (isTv) null else TmdbCatalogFilter.movieCutoffDate(),
+            digitalOnlyCutoff = if (isTv) null else TmdbCatalogFilter.tvCutoffDate()
+        )
     }
 
     fun cachedLogoPath(mediaType: String, id: Int): String? {
