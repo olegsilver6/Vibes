@@ -322,13 +322,13 @@ fun VibesNavHost() {
                         }
                     },
                     onLaunchPlayer = { session ->
-                        app.activePlaybackSession = session
+                        app.playbackSessionStore.set(session)
                         navController.navigate(Routes.PLAYER)
                     }
                 )
             }
             composable(Routes.PLAYER) {
-                val session = app.activePlaybackSession
+                val session = app.playbackSessionStore.current()
                 if (session == null) {
                     navController.popBackStack()
                 } else {

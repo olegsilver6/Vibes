@@ -18,7 +18,7 @@ import com.vibex.vibes.data.skip.SkipIntroClient
 import com.vibex.vibes.data.tmdb.TmdbClient
 import com.vibex.vibes.data.update.AppUpdateManager
 import com.vibex.vibes.domain.autoplay.AutoplayOrchestrator
-import com.vibex.vibes.domain.autoplay.PlaybackSession
+import com.vibex.vibes.domain.autoplay.PlaybackSessionStore
 import com.vibex.vibes.torrserver.TorrServerClient
 import com.vibex.vibes.torrserver.TorrServerManager
 import okhttp3.OkHttpClient
@@ -49,9 +49,7 @@ class VibesApp : Application(), ImageLoaderFactory {
     lateinit var appUpdateManager: AppUpdateManager
         private set
 
-    // Active playback session passed safely from Details/Home -> Player without Intent parcel size limits
-    @Volatile
-    var activePlaybackSession: PlaybackSession? = null
+    val playbackSessionStore = PlaybackSessionStore()
 
     override fun onCreate() {
         super.onCreate()

@@ -525,7 +525,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     is LaunchState.Ready -> {
                         val nextSession = st.session
-                        app.activePlaybackSession = nextSession
+                        app.playbackSessionStore.set(nextSession)
                         currentSessionFailed = false
                         playbackConfirmed = false
                         midPlaybackRetryUsed = false

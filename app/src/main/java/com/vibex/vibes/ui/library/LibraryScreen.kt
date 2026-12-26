@@ -44,12 +44,10 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.vibex.vibes.VibesApp
-import com.vibex.vibes.data.settings.AppSettings
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vibex.vibes.ui.components.FrostedModalOverlay
 import com.vibex.vibes.ui.components.GlassActionButton
 import com.vibex.vibes.ui.components.LocalIsScrolling
@@ -71,21 +69,21 @@ fun LibraryScreen(
     navFocusRequester: FocusRequester,
     contentFocusRequester: FocusRequester,
     onRegisterMoveDown: ((() -> Boolean)?) -> Unit = {},
-    onOpenDetails: (String, Int) -> Unit
+    onOpenDetails: (String, Int) -> Unit,
+    vm: LibraryViewModel = viewModel()
 ) {
-    val app = LocalContext.current.applicationContext as VibesApp
     val scope = rememberCoroutineScope()
-    val favoritesFlow = remember(mode) {
-        if (mode == LibraryMode.FAVORITES) app.database.favoriteDao().observeAll()
-        else kotlinx.coroutines.flow.flowOf(emptyList())
+    val favorites by if (mode == LibraryMode.FAVORITES) {
+        vm.favorites.collectAsState()
+    } else {
+        remember { mutableStateOf(emptyList()) }
     }
-    val historyFlow = remember(mode) {
-        if (mode == LibraryMode.HISTORY) app.database.watchHistoryDao().observeAll()
-        else kotlinx.coroutines.flow.flowOf(emptyList())
+    val history by if (mode == LibraryMode.HISTORY) {
+        vm.history.collectAsState()
+    } else {
+        remember { mutableStateOf(emptyList()) }
     }
-    val favorites by favoritesFlow.collectAsState(initial = emptyList())
-    val history by historyFlow.collectAsState(initial = emptyList())
-    val settings by app.settingsRepository.settings.collectAsState(initial = AppSettings())
+    val proxyUrl by vm.tmdbProxyUrl.collectAsState()
 
     val count = if (mode == LibraryMode.FAVORITES) favorites.size else history.size
     val hasItems = count > 0
@@ -228,7 +226,7 @@ fun LibraryScreen(
                             val imdbRating = rememberImdbTitleRating(fav.mediaType, fav.tmdbId)
                             PosterMediaCard(
                                 title = fav.title,
-                                posterUrl = app.tmdbClient.imageUrlSync(fav.posterPath, "w342", settings.tmdbProxyUrl),
+                                posterUrl = remember(fav.posterPath, proxyUrl) { vm.imageUrl(fav.posterPath, "w342") },
                                 imdbRating = imdbRating,
                                 year = fav.year,
                                 onFocused = { scrollController.markGridItemFocused(idx + 1) },
@@ -251,7 +249,7 @@ fun LibraryScreen(
                             val imdbRating = rememberImdbTitleRating(item.mediaType, item.tmdbId)
                             PosterMediaCard(
                                 title = item.title,
-                                posterUrl = app.tmdbClient.imageUrlSync(item.posterPath, "w342", settings.tmdbProxyUrl),
+                                posterUrl = remember(item.posterPath, proxyUrl) { vm.imageUrl(item.posterPath, "w342") },
                                 imdbRating = imdbRating,
                                 year = meta,
                                 onFocused = { scrollController.markGridItemFocused(idx + 1) },
@@ -275,7 +273,7 @@ fun LibraryScreen(
                 onConfirm = {
                     showClearConfirm = false
                     restoreClearFocus = false
-                    scope.launch { app.database.clearAllHistory() }
+                    vm.clearAllHistory()
                 }
             )
         }
