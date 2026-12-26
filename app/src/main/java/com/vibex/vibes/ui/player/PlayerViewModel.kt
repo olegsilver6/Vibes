@@ -315,7 +315,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 val imdbId = if (cachedImdbTmdbId == session.tmdbId && cachedImdbId != null) {
                     cachedImdbId
                 } else {
-                    val resolved = app.tmdbClient.externalIds("tv", session.tmdbId)
+                    val repoCached = app.imdbRatingRepository.cachedImdbId("tv:${session.tmdbId}")
+                    val resolved = repoCached ?: app.tmdbClient.externalIds("tv", session.tmdbId)
                     if (resolved != null) {
                         cachedImdbTmdbId = session.tmdbId
                         cachedImdbId = resolved

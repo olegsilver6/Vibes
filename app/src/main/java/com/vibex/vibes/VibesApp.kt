@@ -87,6 +87,7 @@ class VibesApp : Application(), ImageLoaderFactory {
             }
 
             override fun onStop(owner: LifecycleOwner) {
+                imdbRatingRepository.flushPendingWrites()
                 torrServerManager.onAppBackgrounded()
             }
         })
