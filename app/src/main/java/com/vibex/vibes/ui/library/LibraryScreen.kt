@@ -324,7 +324,7 @@ private fun ClearHistoryConfirmDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 GlassActionButton(
-                    text = "Отмена",
+                    text = "Нет, отменить",
                     idleContainerColor = VibesColors.ControlMedium,
                     onClick = onDismiss,
                     modifier = Modifier
@@ -332,7 +332,7 @@ private fun ClearHistoryConfirmDialog(
                         .focusProperties { right = confirmFocus }
                 )
                 GlassActionButton(
-                    text = "Удалить",
+                    text = "Да, очистить",
                     destructive = true,
                     onClick = onConfirm,
                     modifier = Modifier
