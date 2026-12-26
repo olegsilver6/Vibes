@@ -110,10 +110,32 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var preloadedNextFileId: Int = -1
     private var cachedImdbTmdbId: Int = 0
     private var cachedImdbId: String? = null
+    private var cachedNextEpisode: EpisodePlaylistItem? = null
+    private var cachedPrevEpisode: EpisodePlaylistItem? = null
+    private var cachedOutroStartMs: Long? = null
     private var playbackConfirmed = false
     private var currentSessionFailed = false
     private var fallbackAttempts = 0
     private var midPlaybackRetryUsed = false
+
+    private fun updateActiveSession(newSession: PlaybackSession?) {
+        _session.value = newSession
+        if (newSession == null || newSession.playlist.isEmpty()) {
+            cachedNextEpisode = null
+            cachedPrevEpisode = null
+            return
+        }
+        val idx = currentPlaylistIndex(newSession)
+        cachedPrevEpisode = if (idx > 0) newSession.playlist[idx - 1] else null
+        cachedNextEpisode = if (idx >= 0 && idx + 1 < newSession.playlist.size) newSession.playlist[idx + 1] else null
+    }
+
+    private fun updateSkipSegments(segments: List<SkipSegment>) {
+        _skipSegments.value = segments
+        cachedOutroStartMs = segments.firstOrNull { it.type == SkipSegmentType.OUTRO }?.startMs
+    }
+
+    fun currentOutroStartMs(): Long? = cachedOutroStartMs
 
     fun isPlaybackConfirmed(): Boolean = playbackConfirmed
 
@@ -133,7 +155,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val cur = _session.value ?: return
             val next = nextEpisode(cur) ?: return
             if (next.fileId != preloadedNextFileId) {
-                val outroStartMs = _skipSegments.value.firstOrNull { it.type == SkipSegmentType.OUTRO }?.startMs
+                val outroStartMs = cachedOutroStartMs
                 val nearEnd = (outroStartMs != null && outroStartMs > 60_000L && safePos >= outroStartMs - 120_000L) ||
                     (safeDur - safePos) <= 150_000L
                 if (nearEnd) {
@@ -152,7 +174,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             _session.value?.fileId == initialSession.fileId
         ) return
 
-        _session.value = initialSession
+        updateActiveSession(initialSession)
         _progress.value = PlaybackProgress(positionMs = initialSession.startPositionMs)
         _fallbackStatus.value = null
         _fallbackNotice.value = initialSession.note?.takeIf { it.isNotBlank() }
@@ -205,12 +227,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun nextEpisode(s: PlaybackSession? = _session.value): EpisodePlaylistItem? {
         if (s == null || s.playlist.isEmpty()) return null
+        if (s === _session.value) return cachedNextEpisode
         val idx = currentPlaylistIndex(s)
         return if (idx >= 0 && idx + 1 < s.playlist.size) s.playlist[idx + 1] else null
     }
 
     fun prevEpisode(s: PlaybackSession? = _session.value): EpisodePlaylistItem? {
         if (s == null || s.playlist.isEmpty()) return null
+        if (s === _session.value) return cachedPrevEpisode
         val idx = currentPlaylistIndex(s)
         return if (idx > 0) s.playlist[idx - 1] else null
     }
@@ -222,7 +246,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         markCurrentWatched: Boolean = false
     ): PlaybackSession? {
         val prev = _session.value ?: return null
-        val prevOutroStartMs = _skipSegments.value.firstOrNull { it.type == SkipSegmentType.OUTRO }?.startMs
+        val prevOutroStartMs = cachedOutroStartMs
         val prevPercent = if (markCurrentWatched) {
             100
         } else {
@@ -250,7 +274,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             episodeTitle = item.title,
             startPositionMs = 0L
         )
-        _session.value = updated
+        updateActiveSession(updated)
         _progress.value = PlaybackProgress()
         currentSessionFailed = false
         playbackConfirmed = false
@@ -305,7 +329,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun fetchSkipSegments(session: PlaybackSession) {
         skipJob?.cancel()
-        _skipSegments.value = emptyList()
+        updateSkipSegments(emptyList())
         _skipLookupCompleted.value = false
         if (session.mediaType != "tv" || session.season <= 0 || session.episode <= 0) return
         skipJob = viewModelScope.launch {
@@ -329,7 +353,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     tmdbId = session.tmdbId
                 )
                 if (_session.value?.season == session.season && _session.value?.episode == session.episode) {
-                    _skipSegments.value = segments
+                    updateSkipSegments(segments)
                 }
             } finally {
                 if (_session.value?.season == session.season && _session.value?.episode == session.episode) {
@@ -410,7 +434,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         currentSessionFailed = false
         _fallbackStatus.value = null
         _terminalError.value = null
-        _session.value = cur.copy(startPositionMs = currentPositionMs.coerceAtLeast(0L))
+        updateActiveSession(cur.copy(startPositionMs = currentPositionMs.coerceAtLeast(0L)))
         _reconnectTrigger.update { it + 1 }
     }
 
@@ -512,7 +536,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         _fallbackNotice.value = "Переключено на похожую раздачу"
                         _terminalError.value = null
                         _progress.value = PlaybackProgress(positionMs = nextSession.startPositionMs)
-                        _session.value = nextSession
+                        updateActiveSession(nextSession)
                         fetchSkipSegments(nextSession)
                     }
                     is LaunchState.FallbackManual -> {
@@ -528,7 +552,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun saveProgress(positionMs: Long, durationMs: Long, forceCompleted: Boolean = false) {
         if (currentSessionFailed && !playbackConfirmed) return
         val s = _session.value ?: return
-        val outroStartMs = _skipSegments.value.firstOrNull { it.type == SkipSegmentType.OUTRO }?.startMs
+        val outroStartMs = cachedOutroStartMs
         val percent = if (forceCompleted) {
             100
         } else {

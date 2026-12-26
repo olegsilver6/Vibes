@@ -570,22 +570,25 @@ fun PlayerScreen(
             val hasOnlineIntro = onlineSegs.any { it.type == SkipSegmentType.INTRO }
             val isTvWithoutOnlineIntro =
                 vm.session.value?.mediaType == "tv" && vm.skipLookupCompleted.value && !hasOnlineIntro
-            val effectiveSegs = if (isTvWithoutOnlineIntro) {
-                val fixedManual = vm.manualIntro.value?.toFixedSkipSegmentOrNull()
-                if (fixedManual != null) onlineSegs + fixedManual else onlineSegs
-            } else {
-                onlineSegs
-            }
-            val seg = effectiveSegs.firstOrNull {
+            var seg = onlineSegs.firstOrNull {
                 (it.type == SkipSegmentType.INTRO || it.type == SkipSegmentType.RECAP) &&
                     it.isActiveAt(pos) &&
                     it.startMs !in currentDismissedSkips
+            }
+            if (seg == null && isTvWithoutOnlineIntro) {
+                val fixedManual = vm.manualIntro.value?.toFixedSkipSegmentOrNull()
+                if (fixedManual != null &&
+                    fixedManual.isActiveAt(pos) &&
+                    fixedManual.startMs !in currentDismissedSkips
+                ) {
+                    seg = fixedManual
+                }
             }
             if (activeSkipSegment != seg) activeSkipSegment = seg
 
             val curSession = vm.session.value ?: initialSession
             val curNextEp = vm.nextEpisode(curSession)
-            val outroStartMs = onlineSegs.firstOrNull { it.type == SkipSegmentType.OUTRO }?.startMs
+            val outroStartMs = vm.currentOutroStartMs()
             val nextEpVisible = curNextEp != null && !currentDismissedNextEp && (
                 if (outroStartMs != null && outroStartMs > 60_000L) {
                     pos >= outroStartMs
@@ -1438,10 +1441,14 @@ private fun PlayerOsdLayer(
     onSkipManualIntro: () -> Unit = {},
     onClearManualIntro: () -> Unit = {}
 ) {
-    val prog by progressFlow.collectAsState()
-    val stats by statsFlow.collectAsState()
     val clockFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     var clockText by remember { mutableStateOf(clockFormatter.format(Date())) }
+    val topGradient = remember {
+        Brush.verticalGradient(listOf(VibesColors.PlayerOverlayScrim, Color.Transparent))
+    }
+    val bottomGradient = remember {
+        Brush.verticalGradient(listOf(Color.Transparent, VibesColors.PlayerBottomGradMid, VibesColors.PlayerBottomGradEnd))
+    }
     LaunchedEffect(Unit) {
         while (true) {
             clockText = clockFormatter.format(Date())
@@ -1455,9 +1462,7 @@ private fun PlayerOsdLayer(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(listOf(VibesColors.PlayerOverlayScrim, Color.Transparent))
-                )
+                .background(topGradient)
                 .padding(horizontal = 48.dp, vertical = 26.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Top
@@ -1482,14 +1487,7 @@ private fun PlayerOsdLayer(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Text(
-                    text = "${FormatUtils.formatSpeedBytesPerSec(stats.downloadSpeedBytesPerSec)}  ·  ${stats.activePeers}/${stats.totalPeers} пиров",
-                    color = VibesColors.TextCaption,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Normal,
-                    softWrap = false,
-                    maxLines = 1
-                )
+                OsdLiveStatsText(statsFlow = statsFlow)
                 Text(
                     text = clockText,
                     color = VibesColors.TextBody,
@@ -1504,44 +1502,19 @@ private fun PlayerOsdLayer(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(listOf(Color.Transparent, VibesColors.PlayerBottomGradMid, VibesColors.PlayerBottomGradEnd))
-                )
+                .background(bottomGradient)
                 .padding(horizontal = 48.dp, vertical = 26.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            PlayerSeekBar(
-                positionMs = prog.positionMs,
-                durationMs = prog.durationMs,
-                bufferedMs = prog.bufferedMs,
-                focusRequester = seekBarFocus,
-                downFocusRequester = playPauseFocus,
+            OsdTimelineSection(
+                progressFlow = progressFlow,
+                seekBarFocus = seekBarFocus,
+                playPauseFocus = playPauseFocus,
                 onScrub = onScrub,
                 onTogglePlay = onTogglePlay,
-                onMoveUp = onHideOsd,
-                onMoveDown = {
-                    onBumpOsd()
-                    runCatching { playPauseFocus.requestFocus() }
-                }
+                onHideOsd = onHideOsd,
+                onBumpOsd = onBumpOsd
             )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = FormatUtils.formatDurationMs(prog.positionMs),
-                    color = VibesColors.TextBody,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                val remaining = (prog.durationMs - prog.positionMs).coerceAtLeast(0L)
-                Text(
-                    text = "−${FormatUtils.formatDurationMs(remaining)}  /  ${FormatUtils.formatDurationMs(prog.durationMs)}",
-                    color = VibesColors.TextCaption,
-                    fontSize = 11.5.sp
-                )
-            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1577,13 +1550,13 @@ private fun PlayerOsdLayer(
                             .focusProperties { up = seekBarFocus },
                         onClick = onOpenSubs
                     )
-                    if (manualIntroDurationMs != null && manualIntroDurationMs > 0L && prog.positionMs < ManualIntroPref.OSD_BUTTON_WINDOW_MS) {
-                        OsdPill(
-                            icon = Icons.Rounded.SkipNext,
-                            label = "Пропустить +${FormatUtils.formatDurationMs(manualIntroDurationMs)}",
-                            modifier = Modifier.focusProperties { up = seekBarFocus },
-                            onClick = onSkipManualIntro,
-                            onLongClick = onClearManualIntro
+                    if (manualIntroDurationMs != null && manualIntroDurationMs > 0L) {
+                        OsdManualIntroPill(
+                            progressFlow = progressFlow,
+                            manualIntroDurationMs = manualIntroDurationMs,
+                            seekBarFocus = seekBarFocus,
+                            onSkipManualIntro = onSkipManualIntro,
+                            onClearManualIntro = onClearManualIntro
                         )
                     }
                 }
@@ -1623,6 +1596,84 @@ private fun PlayerOsdLayer(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun OsdLiveStatsText(statsFlow: StateFlow<TorrentLiveStats>) {
+    val stats by statsFlow.collectAsState()
+    Text(
+        text = "${FormatUtils.formatSpeedBytesPerSec(stats.downloadSpeedBytesPerSec)}  ·  ${stats.activePeers}/${stats.totalPeers} пиров",
+        color = VibesColors.TextCaption,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Normal,
+        softWrap = false,
+        maxLines = 1
+    )
+}
+
+@Composable
+private fun OsdTimelineSection(
+    progressFlow: StateFlow<PlaybackProgress>,
+    seekBarFocus: FocusRequester,
+    playPauseFocus: FocusRequester,
+    onScrub: (Long) -> Unit,
+    onTogglePlay: () -> Unit,
+    onHideOsd: () -> Unit,
+    onBumpOsd: () -> Unit
+) {
+    val prog by progressFlow.collectAsState()
+    PlayerSeekBar(
+        positionMs = prog.positionMs,
+        durationMs = prog.durationMs,
+        bufferedMs = prog.bufferedMs,
+        focusRequester = seekBarFocus,
+        downFocusRequester = playPauseFocus,
+        onScrub = onScrub,
+        onTogglePlay = onTogglePlay,
+        onMoveUp = onHideOsd,
+        onMoveDown = {
+            onBumpOsd()
+            runCatching { playPauseFocus.requestFocus() }
+        }
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = FormatUtils.formatDurationMs(prog.positionMs),
+            color = VibesColors.TextBody,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium
+        )
+        val remaining = (prog.durationMs - prog.positionMs).coerceAtLeast(0L)
+        Text(
+            text = "−${FormatUtils.formatDurationMs(remaining)}  /  ${FormatUtils.formatDurationMs(prog.durationMs)}",
+            color = VibesColors.TextCaption,
+            fontSize = 11.5.sp
+        )
+    }
+}
+
+@Composable
+private fun OsdManualIntroPill(
+    progressFlow: StateFlow<PlaybackProgress>,
+    manualIntroDurationMs: Long,
+    seekBarFocus: FocusRequester,
+    onSkipManualIntro: () -> Unit,
+    onClearManualIntro: () -> Unit
+) {
+    val prog by progressFlow.collectAsState()
+    if (prog.positionMs < ManualIntroPref.OSD_BUTTON_WINDOW_MS) {
+        OsdPill(
+            icon = Icons.Rounded.SkipNext,
+            label = "Пропустить +${FormatUtils.formatDurationMs(manualIntroDurationMs)}",
+            modifier = Modifier.focusProperties { up = seekBarFocus },
+            onClick = onSkipManualIntro,
+            onLongClick = onClearManualIntro
+        )
     }
 }
 

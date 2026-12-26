@@ -106,9 +106,11 @@ import com.vibex.vibes.ui.components.MarkdownBlocksView
 import com.vibex.vibes.ui.components.MarkdownParser
 import com.vibex.vibes.ui.components.PillShape
 import com.vibex.vibes.ui.components.VerticalScrollIndicator
+import com.vibex.vibes.ui.components.findMaxFittingLength
 import com.vibex.vibes.ui.components.flatBlurGlass
 import com.vibex.vibes.ui.components.frostedModalSurface
 import com.vibex.vibes.ui.components.isScrollableNow
+import com.vibex.vibes.ui.components.snapPrefixToWordBoundary
 import com.vibex.vibes.ui.theme.VibesColors
 import com.vibex.vibes.ui.theme.VibesFontFamily
 import com.vibex.vibes.ui.theme.opticalButtonText
@@ -840,11 +842,13 @@ private fun ReleaseNotesPreviewBlock(
     var centerDownReceived by remember { mutableStateOf(false) }
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val previewStyle = TextStyle(
-        fontFamily = VibesFontFamily,
-        fontSize = 12.5.sp,
-        lineHeight = 20.sp
-    )
+    val previewStyle = remember {
+        TextStyle(
+            fontFamily = VibesFontFamily,
+            fontSize = 12.5.sp,
+            lineHeight = 20.sp
+        )
+    }
     val previewAnnotated = remember(rawMarkdown) {
         MarkdownParser.toPreviewAnnotatedString(
             raw = rawMarkdown,
@@ -879,13 +883,10 @@ private fun ReleaseNotesPreviewBlock(
                 val lastIdx = (fullMeasure.lineCount - 1).coerceAtLeast(0)
                 val lineEnd = fullMeasure.getLineEnd(lastIdx, visibleEnd = true)
                     .coerceIn(0, previewAnnotated.length)
-                var cut = lineEnd
-                while (cut > 1 && previewAnnotated.text[cut - 1].isWhitespace()) cut--
-                var trimmedLen = cut
-                var attempts = 0
-                while (attempts < 40 && trimmedLen > 1) {
+                val upperBound = snapPrefixToWordBoundary(previewAnnotated.text, lineEnd, maxBacktrack = 18)
+                val fittingLen = findMaxFittingLength(upperBound) { len ->
                     val candidate = buildAnnotatedString {
-                        append(previewAnnotated.subSequence(0, trimmedLen))
+                        append(previewAnnotated.subSequence(0, len))
                         append("…  ")
                     }
                     val check = textMeasurer.measure(
@@ -894,24 +895,13 @@ private fun ReleaseNotesPreviewBlock(
                         maxLines = 3,
                         constraints = Constraints(maxWidth = maxWidthPx)
                     )
-                    val fits = check.lineCount <= 3 &&
+                    check.lineCount <= 3 &&
                         !check.hasVisualOverflow &&
                         (check.lineCount < 3 || check.getLineRight(2) <= maxWidthPx - pillPx - 4f)
-                    if (fits) break
-                    val textSlice = previewAnnotated.text.substring(0, trimmedLen)
-                    val nextBreak = textSlice.lastIndexOfAny(charArrayOf(' ', '\n', '\t'))
-                    trimmedLen = if (nextBreak > 0 && trimmedLen - nextBreak <= 18) {
-                        nextBreak
-                    } else {
-                        trimmedLen - 1
-                    }
-                    while (trimmedLen > 1 && previewAnnotated.text[trimmedLen - 1] in charArrayOf(' ', '\n', '\t', ',', '.', ';', ':', '—', '–', '-')) {
-                        trimmedLen--
-                    }
-                    attempts++
                 }
+                val finalLen = snapPrefixToWordBoundary(previewAnnotated.text, fittingLen, maxBacktrack = 18)
                 buildAnnotatedString {
-                    append(previewAnnotated.subSequence(0, trimmedLen.coerceAtLeast(0)))
+                    append(previewAnnotated.subSequence(0, finalLen.coerceAtLeast(0)))
                     append("…  ")
                     appendInlineContent("more_pill", "[Ещё]")
                 }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -385,12 +386,15 @@ fun MarkdownBlocksView(
                         2 -> 14.5.sp
                         else -> 13.5.sp
                     }
-                    Text(
-                        text = MarkdownParser.parseInline(
+                    val inlineText = remember(block.text) {
+                        MarkdownParser.parseInline(
                             text = block.text,
                             primaryColor = VibesColors.TextPrimary,
                             secondaryColor = VibesColors.TextPrimary
-                        ),
+                        )
+                    }
+                    Text(
+                        text = inlineText,
                         color = VibesColors.TextPrimary,
                         fontSize = fontSize,
                         fontWeight = FontWeight.SemiBold,
@@ -412,8 +416,9 @@ fun MarkdownBlocksView(
                             lineHeight = 21.sp,
                             modifier = Modifier.width(12.dp)
                         )
+                        val inlineText = remember(block.text) { MarkdownParser.parseInline(block.text) }
                         Text(
-                            text = MarkdownParser.parseInline(block.text),
+                            text = inlineText,
                             color = VibesColors.TextEmphasis,
                             fontSize = 13.5.sp,
                             lineHeight = 21.sp,
@@ -434,8 +439,9 @@ fun MarkdownBlocksView(
                             fontSize = 13.5.sp,
                             lineHeight = 21.sp
                         )
+                        val inlineText = remember(block.text) { MarkdownParser.parseInline(block.text) }
                         Text(
-                            text = MarkdownParser.parseInline(block.text),
+                            text = inlineText,
                             color = VibesColors.TextEmphasis,
                             fontSize = 13.5.sp,
                             lineHeight = 21.sp,
@@ -457,12 +463,15 @@ fun MarkdownBlocksView(
                                 .height(20.dp)
                                 .background(VibesColors.QuoteBar, RoundedCornerShape(1.dp))
                         )
-                        Text(
-                            text = MarkdownParser.parseInline(
+                        val inlineText = remember(block.text) {
+                            MarkdownParser.parseInline(
                                 text = block.text,
                                 primaryColor = VibesColors.TextEmphasis,
                                 secondaryColor = VibesColors.TextSecondary
-                            ),
+                            )
+                        }
+                        Text(
+                            text = inlineText,
                             color = VibesColors.TextSecondary,
                             fontSize = 13.sp,
                             fontStyle = FontStyle.Italic,
@@ -495,8 +504,9 @@ fun MarkdownBlocksView(
                     )
                 }
                 is MarkdownBlock.Paragraph -> {
+                    val inlineText = remember(block.text) { MarkdownParser.parseInline(block.text) }
                     Text(
-                        text = MarkdownParser.parseInline(block.text),
+                        text = inlineText,
                         color = VibesColors.TextEmphasis,
                         fontSize = 13.5.sp,
                         lineHeight = 21.sp

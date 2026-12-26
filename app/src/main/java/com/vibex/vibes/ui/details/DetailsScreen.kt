@@ -126,10 +126,12 @@ import com.vibex.vibes.ui.components.GlassActionButton
 import com.vibex.vibes.ui.components.LocalBackdropBlurSource
 import com.vibex.vibes.ui.components.VerticalScrollIndicator
 import com.vibex.vibes.ui.components.backdropBlurSource
+import com.vibex.vibes.ui.components.findMaxFittingLength
 import com.vibex.vibes.ui.components.flatBlurGlass
 import com.vibex.vibes.ui.components.frostedModalSurface
 import com.vibex.vibes.ui.components.isScrollableNow
 import com.vibex.vibes.ui.components.rememberBackdropBlurSource
+import com.vibex.vibes.ui.components.snapPrefixToWordBoundary
 import com.vibex.vibes.ui.components.ImdbRatingBadge
 import com.vibex.vibes.ui.components.LaunchOverlay
 import com.vibex.vibes.ui.components.LocalIsScrolling
@@ -480,37 +482,25 @@ fun DetailsScreen(
                                     val safeRight = (maxWidthPx - ellipsisPx - pillPx - 6f).coerceAtLeast(0f)
                                     val lastLineIdx = (full.lineCount - 1).coerceAtLeast(0)
                                     val lastLineMidY = (full.getLineTop(lastLineIdx) + full.getLineBottom(lastLineIdx)) * 0.5f
-                                    var cut = full.getOffsetForPosition(Offset(safeRight, lastLineMidY))
+                                    val rawCut = full.getOffsetForPosition(Offset(safeRight, lastLineMidY))
                                         .coerceIn(0, d.overview.length)
-
-                                    val lastSpace = d.overview.lastIndexOfAny(charArrayOf(' ', '\n', '\t'), startIndex = (cut - 1).coerceAtLeast(0))
-                                    if (lastSpace > 0 && cut - lastSpace <= 14) {
-                                        cut = lastSpace
-                                    }
-
-                                    var trimmed = d.overview.substring(0, cut)
-                                        .trimEnd(' ', '\n', '\t', ',', '.', ';', ':', '—', '–', '-')
-                                    var attempts = 0
-                                    while (attempts < 20 && trimmed.length > 1) {
+                                    val snapped = snapPrefixToWordBoundary(d.overview, rawCut, maxBacktrack = 14)
+                                    val maxLen = snapped.coerceAtLeast(1)
+                                    val fittingLen = findMaxFittingLength(maxLen) { candidateLen ->
+                                        val cleanEnd = snapPrefixToWordBoundary(d.overview, candidateLen, maxBacktrack = 0)
+                                        val candidate = d.overview.substring(0, cleanEnd)
                                         val check = textMeasurer.measure(
-                                            text = "$trimmed…  ",
+                                            text = "$candidate…  ",
                                             style = overviewStyle,
                                             maxLines = 4,
                                             constraints = Constraints(maxWidth = maxWidthPx)
                                         )
-                                        val fits = check.lineCount <= 4 &&
+                                        check.lineCount <= 4 &&
                                             !check.hasVisualOverflow &&
                                             (check.lineCount < 4 || check.getLineRight(3) <= maxWidthPx - pillPx - 4f)
-                                        if (fits) break
-                                        val nextSpace = trimmed.lastIndexOfAny(charArrayOf(' ', '\n', '\t'))
-                                        trimmed = if (nextSpace > 0 && trimmed.length - nextSpace <= 16) {
-                                            trimmed.substring(0, nextSpace)
-                                        } else {
-                                            trimmed.dropLast(1)
-                                        }.trimEnd(' ', '\n', '\t', ',', '.', ';', ':', '—', '–', '-')
-                                        attempts++
                                     }
-                                    trimmed
+                                    val finalEnd = snapPrefixToWordBoundary(d.overview, fittingLen, maxBacktrack = 16)
+                                    d.overview.substring(0, finalEnd.coerceAtLeast(0))
                                 }
                                 val hasOverflow = truncatedPrefix != null
                                 SideEffect {
