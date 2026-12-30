@@ -889,7 +889,7 @@ fun PlayerScreen(
                         )
                         if (onOpenPicker != null) {
                             GlassActionButton(
-                                text = "Выбрать раздачу",
+                                text = "Выбрать источник",
                                 primary = false,
                                 onClick = {
                                     val (pickerSeason, pickerEpisode) = vm.errorPickerTarget()

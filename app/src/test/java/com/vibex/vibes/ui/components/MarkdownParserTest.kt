@@ -18,7 +18,7 @@ class MarkdownParserTest {
             ## Что нового
             - Добавлен **рефреймер** AC-3
               - Поддержка E-AC-3
-            * Исправлен выбор раздач
+            * Исправлен выбор источника
 
             1. Первый шаг
             2. Второй шаг
@@ -41,7 +41,7 @@ class MarkdownParserTest {
         assertEquals(MarkdownBlock.Heading(2, "Что нового"), blocks[0])
         assertEquals(MarkdownBlock.BulletItem("Добавлен **рефреймер** AC-3", indentLevel = 0), blocks[1])
         assertEquals(MarkdownBlock.BulletItem("Поддержка E-AC-3", indentLevel = 1), blocks[2])
-        assertEquals(MarkdownBlock.BulletItem("Исправлен выбор раздач", indentLevel = 0), blocks[3])
+        assertEquals(MarkdownBlock.BulletItem("Исправлен выбор источника", indentLevel = 0), blocks[3])
         assertEquals(MarkdownBlock.NumberedItem("1.", "Первый шаг"), blocks[4])
         assertEquals(MarkdownBlock.NumberedItem("2.", "Второй шаг"), blocks[5])
         assertEquals(MarkdownBlock.Quote("Важное замечание в две строки"), blocks[6])

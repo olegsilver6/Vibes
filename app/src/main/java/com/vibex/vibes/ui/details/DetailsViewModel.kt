@@ -389,7 +389,7 @@ class DetailsViewModel(application: Application) : AndroidViewModel(application)
                     isSearchingTorrents = false,
                     torrents = entries.map { e -> e.item },
                     pickerEntries = entries,
-                    pickerError = if (entries.isEmpty()) "Подходящие раздачи не найдены" else null
+                    pickerError = if (entries.isEmpty()) "Подходящие источники не найдены" else null
                 )
             }
         }

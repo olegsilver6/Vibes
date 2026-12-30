@@ -91,7 +91,7 @@ fun LaunchOverlay(
                         modifier = Modifier.size(30.dp)
                     )
                     Text(
-                        text = "Подбираем лучшую раздачу…",
+                        text = "Подбираем лучший источник…",
                         color = VibesColors.TextSecondary,
                         fontSize = 13.sp
                     )
@@ -103,7 +103,7 @@ fun LaunchOverlay(
                         modifier = Modifier.size(30.dp)
                     )
                     Text(
-                        text = state.statusMessage ?: "Подключаемся к раздаче…",
+                        text = state.statusMessage ?: "Подключаемся к источнику…",
                         color = VibesColors.TextPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,

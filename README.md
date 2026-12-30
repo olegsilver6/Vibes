@@ -236,3 +236,8 @@ app/src/main/java/com/vibex/vibes/
 Проект распространяется под лицензией **GNU General Public License v3.0 (GPL-3.0)** — см. файл [LICENSE](LICENSE).
 
 > Vibes не хранит и не размещает медиаконтент. Приложение является клиентом для просмотра метаданных (TMDB, IMDb) и воспроизведения пользовательских потоков из открытых источников. Ответственность за соблюдение законодательства своей страны при использовании приложения несёт пользователь.
+
+### Источники данных и атрибуция
+
+- **TMDB:** This product uses the TMDB API but is not endorsed or certified by TMDB.
+- **IMDb:** Information courtesy of IMDb (https://www.imdb.com). Рейтинги загружаются из публичных некоммерческих датасетов IMDb (`datasets.imdbws.com`). Used for personal and non-commercial purposes only.

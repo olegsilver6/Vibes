@@ -118,7 +118,7 @@ internal class TorrentSessionOpener(
         val target = preferredMatch ?: if (details.isTv) {
             EpisodeFileMatcher.selectEpisodeFile(files, season, episode) ?: run {
                 runCatching { Log.w(TAG, "Episode not matched in hash=$hash (files=${files.size}, S${season}E${episode})") }
-                onFailReason?.invoke("В выбранной раздаче не найдена серия (${FormatUtils.episodeCode(season, episode)})")
+                onFailReason?.invoke("В выбранном источнике не найдена серия (${FormatUtils.episodeCode(season, episode)})")
                 return null
             }
         } else {
@@ -130,7 +130,7 @@ internal class TorrentSessionOpener(
             )
             if (movieMatch == null || !movieMatch.confident) {
                 runCatching { Log.w(TAG, "Movie not confidently matched in hash=$hash (files=${files.size}, '${details.displayTitle}')") }
-                onFailReason?.invoke("В выбранной раздаче не найден нужный фильм")
+                onFailReason?.invoke("В выбранном источнике не найден нужный фильм")
                 return null
             }
             movieMatch.file

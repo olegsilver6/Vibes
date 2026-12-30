@@ -677,6 +677,13 @@ internal fun AboutSection(
             InfoRow("Репозиторий", "github.com/${AppUpdateManager.REPO_OWNER}/${AppUpdateManager.REPO_NAME}")
             InfoRow("Лицензия", "GNU GPL v3.0")
             InfoRow("Данные и движок", "TMDB  ·  IMDb  ·  JacRed  ·  TorrServer  ·  Media3")
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "This product uses the TMDB API but is not endorsed or certified by TMDB.\nInformation courtesy of IMDb (imdb.com). Used for personal and non-commercial purposes only.",
+                color = VibesColors.TextSubtle,
+                fontSize = 11.sp,
+                lineHeight = 16.sp
+            )
         }
     }
 

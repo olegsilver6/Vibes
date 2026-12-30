@@ -154,14 +154,14 @@ fun TorrentPickerDialog(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = if (!targetEpisodeLabel.isNullOrBlank()) "Выбор раздачи · $targetEpisodeLabel" else "Выбор раздачи",
+                                text = if (!targetEpisodeLabel.isNullOrBlank()) "Выбор источника · $targetEpisodeLabel" else "Выбор источника",
                                 color = VibesColors.TextPrimary,
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Medium
                             )
                             if (!isLoading && allEntries.isNotEmpty()) {
                                 val countLabel = if (filteredEntries.size == allEntries.size) {
-                                    "${allEntries.size} раздач"
+                                    "Найдено: ${allEntries.size}"
                                 } else {
                                     "${filteredEntries.size} из ${allEntries.size}"
                                 }
@@ -263,7 +263,7 @@ fun TorrentPickerDialog(
                             ) {
                                 CircularProgressIndicator(color = VibesColors.TextSecondary, strokeWidth = 1.75.dp, modifier = Modifier.size(26.dp))
                                 Text(
-                                    text = "Поиск раздач…",
+                                    text = "Поиск источников…",
                                     color = VibesColors.TextSecondary,
                                     fontSize = 12.5.sp
                                 )
@@ -284,7 +284,7 @@ fun TorrentPickerDialog(
                     filteredEntries.isEmpty() -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
-                                text = "Нет раздач по выбранным фильтрам",
+                                text = "Нет источников по выбранным фильтрам",
                                 color = VibesColors.TextSecondary,
                                 fontSize = 13.sp
                             )

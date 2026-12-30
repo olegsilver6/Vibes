@@ -378,7 +378,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         nextEpisodeLaunchJob = viewModelScope.launch {
             persistCompletedEpisodeProgress(prev, currentPositionMs, currentDurationMs, markCurrentWatched)
-            _fallbackStatus.value = "Ищем раздачу для $epLabel…"
+            _fallbackStatus.value = "Ищем источник для $epLabel…"
             if (prev.torrentHash.isNotBlank()) {
                 runCatching { tsClient.dropTorrent(prev.torrentHash) }
             }
@@ -395,7 +395,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 when (st) {
                     is LaunchState.StartingServer,
                     is LaunchState.SearchingReleases -> {
-                        _fallbackStatus.value = "Ищем раздачу для $epLabel…"
+                        _fallbackStatus.value = "Ищем источник для $epLabel…"
                     }
                     is LaunchState.ConnectingTorrent -> {
                         _fallbackStatus.value = "$epLabel · Подключаемся: ${st.title.take(52)}"
@@ -667,7 +667,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         fallbackJob?.cancel()
         fallbackJob = viewModelScope.launch {
             _terminalError.value = null
-            _fallbackStatus.value = "Ошибка воспроизведения ($errorCodeName) — подбираем похожую раздачу…"
+            _fallbackStatus.value = "Ошибка воспроизведения ($errorCodeName) — подбираем похожий источник…"
             if (failed.torrentHash.isNotBlank()) {
                 runCatching { tsClient.dropTorrent(failed.torrentHash) }
             }
@@ -684,18 +684,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 when (st) {
                     is LaunchState.StartingServer,
                     is LaunchState.SearchingReleases -> {
-                        _fallbackStatus.value = "Ищем похожую раздачу (попытка $attemptNum/$MAX_FALLBACK_ATTEMPTS)…"
+                        _fallbackStatus.value = "Ищем похожий источник (попытка $attemptNum/$MAX_FALLBACK_ATTEMPTS)…"
                     }
                     is LaunchState.ConnectingTorrent -> {
                         _fallbackStatus.value = "Подключаемся: ${st.title.take(56)}"
                     }
                     is LaunchState.Buffering -> {
-                        _fallbackStatus.value = "Буферизация похожей раздачи (${(st.progress * 100).toInt()}%)..."
+                        _fallbackStatus.value = "Буферизация альтернативного источника (${(st.progress * 100).toInt()}%)..."
                     }
                     is LaunchState.Ready -> {
                         applyReadySession(
                             nextSession = st.session,
-                            notice = "Переключено на похожую раздачу",
+                            notice = "Переключено на альтернативный источник",
                             resetFallbackAttempts = false
                         )
                     }

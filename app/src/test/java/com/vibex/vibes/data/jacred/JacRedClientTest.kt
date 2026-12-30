@@ -57,8 +57,8 @@ class JacRedClientTest {
             {
               "Results": [
                 {
-                  "Tracker": "rutracker",
-                  "Details": "https://rutracker.org/forum/viewtopic.php?t=6803905",
+                  "Tracker": "indexer-a",
+                  "Details": "https://example.invalid/item/6803905",
                   "Title": "Питт / Больница Питт / The Pitt / Сезон: 2 / WEB-DL 2160p",
                   "Size": 121021440983.5,
                   "PublishDate": "2026-08-30T01:45:00Z",
@@ -74,7 +74,7 @@ class JacRedClientTest {
         val parsed = json.decodeFromString<JacRedResponse>(raw)
         assertEquals(1, parsed.results.size)
         val item = parsed.results[0]
-        assertEquals("rutracker", item.tracker)
+        assertEquals("indexer-a", item.tracker)
         assertEquals(121021440983L, item.size)
         assertEquals(24, item.seeders)
         assertNull(item.ffprobe)
@@ -92,7 +92,7 @@ class JacRedClientTest {
                     {
                       "Results": [
                         {
-                          "Tracker": "rutracker",
+                          "Tracker": "indexer-a",
                           "Title": "Movie $count",
                           "Seeders": 10,
                           "Size": 1000,

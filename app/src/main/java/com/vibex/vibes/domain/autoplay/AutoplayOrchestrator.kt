@@ -210,7 +210,7 @@ class AutoplayOrchestrator(
             cachedResults.addAll(cleanResults)
 
             if (cleanResults.isEmpty()) {
-                emit(LaunchState.FallbackManual("Подходящие раздачи не найдены", emptyList()))
+                emit(LaunchState.FallbackManual("Подходящие источники не найдены", emptyList()))
                 return@flow
             }
 
@@ -231,7 +231,7 @@ class AutoplayOrchestrator(
             )
 
             if (ranked.isEmpty()) {
-                emit(LaunchState.FallbackManual("Цифровые раздачи пока не найдены", cachedResults))
+                emit(LaunchState.FallbackManual("Цифровые релизы пока не найдены", cachedResults))
                 return@flow
             }
 
@@ -272,7 +272,7 @@ class AutoplayOrchestrator(
                 activeHash = cleanupFailedAttempt(activeHash)
             }
 
-            emit(LaunchState.FallbackManual("Не удалось подключиться к раздачам", cachedResults))
+            emit(LaunchState.FallbackManual("Не удалось подключиться к источникам", cachedResults))
         } catch (ce: CancellationException) {
             if (activeHash.isNotEmpty()) {
                 runCatching { torrServerClient.dropTorrent(activeHash) }
@@ -301,7 +301,7 @@ class AutoplayOrchestrator(
 
             val selectedLink = selected.resolvedLink
             if (selectedLink.isNullOrBlank()) {
-                emit(LaunchState.FallbackManual("Некорректная ссылка на раздачу", allPickerResults))
+                emit(LaunchState.FallbackManual("Некорректная ссылка на источник", allPickerResults))
                 return@flow
             }
 
@@ -388,7 +388,7 @@ class AutoplayOrchestrator(
                     link = link,
                     details = attempt.release.item.details,
                     ffprobe = attempt.release.item.ffprobe,
-                    note = "Запущена похожая раздача"
+                    note = "Запущен похожий источник"
                 )
                 val fallbackSession = sessionOpener.tryOpenSource(
                     details = details,
@@ -406,7 +406,7 @@ class AutoplayOrchestrator(
                         tmdbDetails = details,
                         fromManualPicker = true,
                         preferredRelease = reference,
-                        note = "Запущена похожая раздача",
+                        note = "Запущен похожий источник",
                         triedTorrentKeys = (skipKeys + attempt.release.key + link + fallbackSession.torrentHash)
                             .filter { it.isNotBlank() }
                             .toSet()
@@ -420,7 +420,7 @@ class AutoplayOrchestrator(
                 activeHash = cleanupFailedAttempt(activeHash)
             }
 
-            emit(LaunchState.FallbackManual(firstFailReason ?: "Не удалось запустить раздачу", allPickerResults))
+            emit(LaunchState.FallbackManual(firstFailReason ?: "Не удалось запустить источник", allPickerResults))
         } catch (ce: CancellationException) {
             if (activeHash.isNotEmpty()) {
                 runCatching { torrServerClient.dropTorrent(activeHash) }

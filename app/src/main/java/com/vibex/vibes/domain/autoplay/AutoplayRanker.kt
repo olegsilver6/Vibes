@@ -492,11 +492,11 @@ object AutoplayRanker {
             add(SubsReq.NONE, AudioReq.RUS, "")
         } else if (ctx.audioPreference == AudioPreference.ORIGINAL) {
             add(SubsReq.ANY, AudioReq.ORIG, "")
-            add(SubsReq.NONE, AudioReq.ORIG, "Не нашлось раздачи с субтитрами")
+            add(SubsReq.NONE, AudioReq.ORIG, "Не нашлось источника с субтитрами")
         } else {
             add(SubsReq.BOTH, audio, "")
-            add(SubsReq.ANY, audio, "Не нашлось раздачи с русскими и английскими субтитрами")
-            if (!ctx.isSerial) add(SubsReq.ANY, AudioReq.RUS_ORIG, "Не нашлось раздачи с дубляжом")
+            add(SubsReq.ANY, audio, "Не нашлось источника с русскими и английскими субтитрами")
+            if (!ctx.isSerial) add(SubsReq.ANY, AudioReq.RUS_ORIG, "Не нашлось источника с дубляжом")
         }
 
         val looseAudio = if (!russian && ctx.audioPreference == AudioPreference.ORIGINAL) {
@@ -509,7 +509,7 @@ object AutoplayRanker {
                 qualities = listOf(2160, 1080, 720).filter { it <= ctx.maxQuality },
                 subs = SubsReq.NONE,
                 audio = looseAudio,
-                note = "Подходящих раздач мало, выбрана лучшая из доступных",
+                note = "Подходящих источников мало, выбран лучший из доступных",
                 loose = true
             )
         )
@@ -752,7 +752,7 @@ object AutoplayRanker {
                     .thenByDescending { it.release.seeds }
             )
             .take(limit)
-            .map { RankedRelease(release = it.release.copy(score = it.score), note = "Запущена похожая раздача") }
+            .map { RankedRelease(release = it.release.copy(score = it.score), note = "Запущен похожий источник") }
     }
 
     fun rankAnalyzed(
@@ -836,7 +836,7 @@ object AutoplayRanker {
             for (c in fallback) {
                 if (picked.size >= limit) break
                 used.add(c.release.key)
-                picked.add(RankedRelease(release = c.release.copy(score = c.score), note = "Автовыбор: лучшая доступная раздача"))
+                picked.add(RankedRelease(release = c.release.copy(score = c.score), note = "Автовыбор: лучший доступный источник"))
             }
         }
 
